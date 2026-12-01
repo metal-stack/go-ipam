@@ -17,7 +17,7 @@ import (
 	"github.com/metal-stack/go-ipam/pkg/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 func newTestServer(t *testing.T) (string, *http.Client) {
@@ -45,7 +45,7 @@ func runCLI(t *testing.T, endpoint string, httpClient *http.Client, args ...stri
 	}
 
 	cmdArgs := append([]string{"cli", "--" + flagServerEndpoint, endpoint}, args...)
-	err := app.Run(cmdArgs)
+	err := app.Run(t.Context(), cmdArgs)
 	return out.String(), err
 }
 
@@ -62,7 +62,7 @@ func findCommand(t *testing.T, commands []*cli.Command, names ...string) *cli.Co
 			}
 		}
 		require.NotNilf(t, found, "command %q not found", strings.Join(names, " "))
-		current = found.Subcommands
+		current = found.Commands
 	}
 	return found
 }

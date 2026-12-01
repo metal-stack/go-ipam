@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -10,7 +11,7 @@ import (
 	v1 "github.com/metal-stack/go-ipam/api/v1"
 	"github.com/metal-stack/go-ipam/api/v1/apiv1connect"
 	"github.com/metal-stack/v"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 const (
@@ -28,15 +29,15 @@ const (
 )
 
 func main() {
-	err := newApp().Run(os.Args)
+	err := newApp().Run(context.Background(), os.Args)
 	if err != nil {
 		fmt.Println(err.Error())
 		os.Exit(1)
 	}
 }
 
-func newApp() *cli.App {
-	return &cli.App{
+func newApp() *cli.Command {
+	return &cli.Command{
 		Name:    "cli",
 		Usage:   "cli for go-ipam",
 		Version: v.V.String(),
@@ -45,7 +46,7 @@ func newApp() *cli.App {
 				Name:    flagServerEndpoint,
 				Value:   "http://localhost:9090",
 				Usage:   "gRPC server endpoint",
-				EnvVars: []string{"GOIPAM_CLI_GRPC_SERVER_ENDPOINT"},
+				Sources: cli.EnvVars("GOIPAM_CLI_GRPC_SERVER_ENDPOINT"),
 			},
 		},
 		Commands: []*cli.Command{
@@ -53,7 +54,7 @@ func newApp() *cli.App {
 				Name:    "prefix",
 				Aliases: []string{"p"},
 				Usage:   "prefix manipulation",
-				Subcommands: []*cli.Command{
+				Commands: []*cli.Command{
 					{
 						Name:  "create",
 						Usage: "create a prefix",
@@ -61,17 +62,17 @@ func newApp() *cli.App {
 							cidrFlag("cidr of the prefix to create"),
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.CreatePrefix(ctx.Context, &v1.CreatePrefixRequest{
-								Cidr:      ctx.String(flagCidr),
-								Namespace: namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.CreatePrefix(ctx, &v1.CreatePrefixRequest{
+								Cidr:      cmd.String(flagCidr),
+								Namespace: namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "prefix:%q created\n", result.GetPrefix().GetCidr())
+							printOut(cmd, "prefix:%q created\n", result.GetPrefix().GetCidr())
 							return nil
 						},
 					},
@@ -82,17 +83,17 @@ func newApp() *cli.App {
 							cidrFlag("cidr of the prefix to get"),
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.GetPrefix(ctx.Context, &v1.GetPrefixRequest{
-								Cidr:      ctx.String(flagCidr),
-								Namespace: namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.GetPrefix(ctx, &v1.GetPrefixRequest{
+								Cidr:      cmd.String(flagCidr),
+								Namespace: namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "prefix:%q parent:%q\n", result.GetPrefix().GetCidr(), result.GetPrefix().GetParentCidr())
+							printOut(cmd, "prefix:%q parent:%q\n", result.GetPrefix().GetCidr(), result.GetPrefix().GetParentCidr())
 							return nil
 						},
 					},
@@ -114,19 +115,19 @@ func newApp() *cli.App {
 							},
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.AcquireChildPrefix(ctx.Context, &v1.AcquireChildPrefixRequest{
-								Cidr:      ctx.String(flagParent),
-								Length:    uint32(ctx.Uint(flagLength)), // nolint:gosec
-								ChildCidr: optionalString(ctx, flagChildCidr),
-								Namespace: namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.AcquireChildPrefix(ctx, &v1.AcquireChildPrefixRequest{
+								Cidr:      cmd.String(flagParent),
+								Length:    uint32(cmd.Uint(flagLength)), // nolint:gosec
+								ChildCidr: optionalString(cmd, flagChildCidr),
+								Namespace: namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "child prefix:%q from %q created\n", result.GetPrefix().GetCidr(), result.GetPrefix().GetParentCidr())
+							printOut(cmd, "child prefix:%q from %q created\n", result.GetPrefix().GetCidr(), result.GetPrefix().GetParentCidr())
 							return nil
 						},
 					},
@@ -137,11 +138,11 @@ func newApp() *cli.App {
 							cidrFlag("cidr of the child prefix to release"),
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.ReleaseChildPrefix(ctx.Context, &v1.ReleaseChildPrefixRequest{
-								Cidr:      ctx.String(flagCidr),
-								Namespace: namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.ReleaseChildPrefix(ctx, &v1.ReleaseChildPrefixRequest{
+								Cidr:      cmd.String(flagCidr),
+								Namespace: namespace(cmd),
 							})
 
 							if err != nil {
@@ -150,7 +151,7 @@ func newApp() *cli.App {
 							if result == nil || result.GetPrefix() == nil {
 								return fmt.Errorf("result contains no prefix")
 							}
-							printOut(ctx, "child prefix:%q from %q released\n", result.GetPrefix().GetCidr(), result.GetPrefix().GetParentCidr())
+							printOut(cmd, "child prefix:%q from %q released\n", result.GetPrefix().GetCidr(), result.GetPrefix().GetParentCidr())
 							return nil
 						},
 					},
@@ -160,17 +161,17 @@ func newApp() *cli.App {
 						Flags: []cli.Flag{
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.ListPrefixes(ctx.Context, &v1.ListPrefixesRequest{
-								Namespace: namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.ListPrefixes(ctx, &v1.ListPrefixesRequest{
+								Namespace: namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
 							for _, p := range result.GetPrefixes() {
-								printOut(ctx, "Prefix:%q parent:%q\n", p.GetCidr(), p.GetParentCidr())
+								printOut(cmd, "Prefix:%q parent:%q\n", p.GetCidr(), p.GetParentCidr())
 							}
 							return nil
 						},
@@ -182,25 +183,25 @@ func newApp() *cli.App {
 							cidrFlag("cidr of the prefix to get the usage for"),
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.PrefixUsage(ctx.Context, &v1.PrefixUsageRequest{
-								Cidr:      ctx.String(flagCidr),
-								Namespace: namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.PrefixUsage(ctx, &v1.PrefixUsageRequest{
+								Cidr:      cmd.String(flagCidr),
+								Namespace: namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "prefix:%q available ips:%d acquired ips:%d available smallest prefixes:%d acquired prefixes:%d\n",
-								ctx.String(flagCidr),
+							printOut(cmd, "prefix:%q available ips:%d acquired ips:%d available smallest prefixes:%d acquired prefixes:%d\n",
+								cmd.String(flagCidr),
 								result.GetAvailableIps(),
 								result.GetAcquiredIps(),
 								result.GetAvailableSmallestPrefixes(),
 								result.GetAcquiredPrefixes(),
 							)
 							for _, p := range result.GetAvailablePrefixes() {
-								printOut(ctx, "available prefix:%q\n", p)
+								printOut(cmd, "available prefix:%q\n", p)
 							}
 							return nil
 						},
@@ -212,17 +213,17 @@ func newApp() *cli.App {
 							cidrFlag("cidr of the prefix to delete"),
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.DeletePrefix(ctx.Context, &v1.DeletePrefixRequest{
-								Cidr:      ctx.String(flagCidr),
-								Namespace: namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.DeletePrefix(ctx, &v1.DeletePrefixRequest{
+								Cidr:      cmd.String(flagCidr),
+								Namespace: namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "prefix:%q deleted\n", result.GetPrefix().GetCidr())
+							printOut(cmd, "prefix:%q deleted\n", result.GetPrefix().GetCidr())
 							return nil
 						},
 					},
@@ -232,7 +233,7 @@ func newApp() *cli.App {
 				Name:    "ip",
 				Aliases: []string{"i"},
 				Usage:   "ip manipulation",
-				Subcommands: []*cli.Command{
+				Commands: []*cli.Command{
 					{
 						Name:  "acquire",
 						Usage: "acquire a ip",
@@ -247,18 +248,18 @@ func newApp() *cli.App {
 							},
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.AcquireIP(ctx.Context, &v1.AcquireIPRequest{
-								PrefixCidr: ctx.String(flagPrefix),
-								Ip:         optionalString(ctx, flagIP),
-								Namespace:  namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.AcquireIP(ctx, &v1.AcquireIPRequest{
+								PrefixCidr: cmd.String(flagPrefix),
+								Ip:         optionalString(cmd, flagIP),
+								Namespace:  namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "ip:%q acquired\n", result.GetIp().GetIp())
+							printOut(cmd, "ip:%q acquired\n", result.GetIp().GetIp())
 							return nil
 						},
 					},
@@ -276,18 +277,18 @@ func newApp() *cli.App {
 							},
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.ReleaseIP(ctx.Context, &v1.ReleaseIPRequest{
-								Ip:         ctx.String(flagIP),
-								PrefixCidr: ctx.String(flagPrefix),
-								Namespace:  namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.ReleaseIP(ctx, &v1.ReleaseIPRequest{
+								Ip:         cmd.String(flagIP),
+								PrefixCidr: cmd.String(flagPrefix),
+								Namespace:  namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "ip:%q released\n", result.GetIp().GetIp())
+							printOut(cmd, "ip:%q released\n", result.GetIp().GetIp())
 							return nil
 						},
 					},
@@ -301,18 +302,18 @@ func newApp() *cli.App {
 							},
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.ListIPs(ctx.Context, &v1.ListIPsRequest{
-								PrefixCidr: ctx.String(flagPrefix),
-								Namespace:  namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.ListIPs(ctx, &v1.ListIPsRequest{
+								PrefixCidr: cmd.String(flagPrefix),
+								Namespace:  namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
 							for _, ip := range result.GetIp() {
-								printOut(ctx, "ip:%q parent:%q\n", ip, result.GetParentPrefix())
+								printOut(cmd, "ip:%q parent:%q\n", ip, result.GetParentPrefix())
 							}
 							return nil
 						},
@@ -323,38 +324,38 @@ func newApp() *cli.App {
 				Name:    "namespace",
 				Aliases: []string{"ns"},
 				Usage:   "namespace manipulation",
-				Subcommands: []*cli.Command{
+				Commands: []*cli.Command{
 					{
 						Name:  "create",
 						Usage: "create a namespace",
 						Flags: []cli.Flag{
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							_, err := c.CreateNamespace(ctx.Context, &v1.CreateNamespaceRequest{
-								Namespace: ctx.String(flagNamespace),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							_, err := c.CreateNamespace(ctx, &v1.CreateNamespaceRequest{
+								Namespace: cmd.String(flagNamespace),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "namespace:%q created\n", ctx.String(flagNamespace))
+							printOut(cmd, "namespace:%q created\n", cmd.String(flagNamespace))
 							return nil
 						},
 					},
 					{
 						Name:  "list",
 						Usage: "list all namespaces",
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.ListNamespaces(ctx.Context, &v1.ListNamespacesRequest{})
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.ListNamespaces(ctx, &v1.ListNamespacesRequest{})
 
 							if err != nil {
 								return err
 							}
 							for _, n := range result.GetNamespace() {
-								printOut(ctx, "namespace:%q\n", n)
+								printOut(cmd, "namespace:%q\n", n)
 							}
 							return nil
 						},
@@ -365,16 +366,16 @@ func newApp() *cli.App {
 						Flags: []cli.Flag{
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							_, err := c.DeleteNamespace(ctx.Context, &v1.DeleteNamespaceRequest{
-								Namespace: ctx.String(flagNamespace),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							_, err := c.DeleteNamespace(ctx, &v1.DeleteNamespaceRequest{
+								Namespace: cmd.String(flagNamespace),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "namespace:%q deleted\n", ctx.String(flagNamespace))
+							printOut(cmd, "namespace:%q deleted\n", cmd.String(flagNamespace))
 							return nil
 						},
 					},
@@ -383,22 +384,22 @@ func newApp() *cli.App {
 			{
 				Name:  "backup",
 				Usage: "create and restore a backup",
-				Subcommands: []*cli.Command{
+				Commands: []*cli.Command{
 					{
 						Name:  "create",
 						Usage: "create a json file of the whole ipam db for backup purpose",
 						Flags: []cli.Flag{
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							result, err := c.Dump(ctx.Context, &v1.DumpRequest{
-								Namespace: namespace(ctx),
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.Dump(ctx, &v1.DumpRequest{
+								Namespace: namespace(cmd),
 							})
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "%s\n", result.GetDump())
+							printOut(cmd, "%s\n", result.GetDump())
 							return nil
 						},
 					},
@@ -412,21 +413,21 @@ func newApp() *cli.App {
 							},
 							namespaceFlag(),
 						},
-						Action: func(ctx *cli.Context) error {
-							c := client(ctx)
-							json, err := os.ReadFile(ctx.String(flagFile))
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							json, err := os.ReadFile(cmd.String(flagFile))
 							if err != nil {
 								return err
 							}
-							_, err = c.Load(ctx.Context, &v1.LoadRequest{
+							_, err = c.Load(ctx, &v1.LoadRequest{
 								Dump:      string(json),
-								Namespace: namespace(ctx),
+								Namespace: namespace(cmd),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(ctx, "database restored\n")
+							printOut(cmd, "database restored\n")
 							return nil
 						},
 					},
@@ -435,13 +436,13 @@ func newApp() *cli.App {
 			{
 				Name:  "version",
 				Usage: "print the version of the server",
-				Action: func(ctx *cli.Context) error {
-					c := client(ctx)
-					result, err := c.Version(ctx.Context, &v1.VersionRequest{})
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					c := client(cmd)
+					result, err := c.Version(ctx, &v1.VersionRequest{})
 					if err != nil {
 						return err
 					}
-					printOut(ctx, "version:%q revision:%q gitsha1:%q builddate:%q\n",
+					printOut(cmd, "version:%q revision:%q gitsha1:%q builddate:%q\n",
 						result.GetVersion(),
 						result.GetRevision(),
 						result.GetGitSha1(),
@@ -454,8 +455,8 @@ func newApp() *cli.App {
 	}
 }
 
-func printOut(ctx *cli.Context, format string, args ...any) {
-	_, _ = fmt.Fprintf(ctx.App.Writer, format, args...)
+func printOut(cmd *cli.Command, format string, args ...any) {
+	_, _ = fmt.Fprintf(cmd.Root().Writer, format, args...)
 }
 
 func cidrFlag(usage string) cli.Flag {
@@ -469,17 +470,17 @@ func namespaceFlag() cli.Flag {
 	return &cli.StringFlag{
 		Name:    flagNamespace,
 		Usage:   "namespace to operate in",
-		EnvVars: []string{"GOIPAM_CLI_NAMESPACE"},
+		Sources: cli.EnvVars("GOIPAM_CLI_NAMESPACE"),
 	}
 }
 
 // namespace returns the namespace if it was set, nil otherwise. This keeps the
 // optional namespace semantics of the underlying protobuf messages intact.
-func namespace(ctx *cli.Context) *string {
-	if !ctx.IsSet(flagNamespace) {
+func namespace(cmd *cli.Command) *string {
+	if !cmd.IsSet(flagNamespace) {
 		return nil
 	}
-	value := ctx.String(flagNamespace)
+	value := cmd.String(flagNamespace)
 	if value == "" {
 		return nil
 	}
@@ -488,26 +489,26 @@ func namespace(ctx *cli.Context) *string {
 
 // optionalString returns a pointer to the flag value, or nil if it is unset.
 // It is used for optional string fields that must not be sent when empty.
-func optionalString(ctx *cli.Context, flag string) *string {
-	if !ctx.IsSet(flag) {
+func optionalString(cmd *cli.Command, flag string) *string {
+	if !cmd.IsSet(flag) {
 		return nil
 	}
-	value := ctx.String(flag)
+	value := cmd.String(flag)
 	if value == "" {
 		return nil
 	}
 	return &value
 }
 
-func client(ctx *cli.Context) apiv1connect.IpamServiceClient {
+func client(cmd *cli.Command) apiv1connect.IpamServiceClient {
 	httpClient := http.DefaultClient
-	if c, ok := ctx.App.Metadata[metadataHTTPClient].(*http.Client); ok && c != nil {
+	if c, ok := cmd.Root().Metadata[metadataHTTPClient].(*http.Client); ok && c != nil {
 		httpClient = c
 	}
 
 	return apiv1connect.NewIpamServiceClient(
 		httpClient,
-		ctx.String(flagServerEndpoint),
+		cmd.String(flagServerEndpoint),
 		connect.WithGRPC(),
 		compress.WithAll(compress.LevelBalanced),
 	)
