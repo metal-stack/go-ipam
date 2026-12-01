@@ -16,16 +16,52 @@ import (
 
 const (
 	metadataHTTPClient = "http-client"
+)
 
-	flagCidr           = "cidr"
-	flagNamespace      = "namespace"
-	flagParent         = "parent"
-	flagPrefix         = "prefix"
-	flagLength         = "length"
-	flagChildCidr      = "child-cidr"
-	flagIP             = "ip"
-	flagFile           = "file"
-	flagServerEndpoint = "grpc-server-endpoint"
+// Flag definitions shared by all commands. Use the vars to look up a flag value
+// by its name, e.g. cmd.String(flagCidr.Name).
+// Note: cli/v3 stores parse state inside the flag structs, so the app must not
+// be run concurrently, e.g. from parallel tests.
+var (
+	flagServerEndpoint = &cli.StringFlag{
+		Name:    "grpc-server-endpoint",
+		Value:   "http://localhost:9090",
+		Usage:   "gRPC server endpoint",
+		Sources: cli.EnvVars("GOIPAM_CLI_GRPC_SERVER_ENDPOINT"),
+	}
+	flagNamespace = &cli.StringFlag{
+		Name:    "namespace",
+		Usage:   "namespace to operate in",
+		Sources: cli.EnvVars("GOIPAM_CLI_NAMESPACE"),
+	}
+	flagCidr = &cli.StringFlag{
+		Name:  "cidr",
+		Usage: "cidr of the prefix",
+	}
+	flagParent = &cli.StringFlag{
+		Name:  "parent",
+		Usage: "parent prefix to acquire the child prefix from",
+	}
+	flagLength = &cli.UintFlag{
+		Name:  "length",
+		Usage: "length of the child prefix to acquire",
+	}
+	flagChildCidr = &cli.StringFlag{
+		Name:  "child-cidr",
+		Usage: "specific child cidr to acquire instead of a length",
+	}
+	flagPrefix = &cli.StringFlag{
+		Name:  "prefix",
+		Usage: "prefix the ip belongs to",
+	}
+	flagIP = &cli.StringFlag{
+		Name:  "ip",
+		Usage: "ip to acquire or release, acquires the next available one if omitted",
+	}
+	flagFile = &cli.StringFlag{
+		Name:  "file",
+		Usage: "file containing the json dump to restore",
+	}
 )
 
 func main() {
@@ -42,12 +78,7 @@ func newApp() *cli.Command {
 		Usage:   "cli for go-ipam",
 		Version: v.V.String(),
 		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:    flagServerEndpoint,
-				Value:   "http://localhost:9090",
-				Usage:   "gRPC server endpoint",
-				Sources: cli.EnvVars("GOIPAM_CLI_GRPC_SERVER_ENDPOINT"),
-			},
+			flagServerEndpoint,
 		},
 		Commands: []*cli.Command{
 			{
@@ -59,13 +90,13 @@ func newApp() *cli.Command {
 						Name:  "create",
 						Usage: "create a prefix",
 						Flags: []cli.Flag{
-							cidrFlag("cidr of the prefix to create"),
-							namespaceFlag(),
+							flagCidr,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.CreatePrefix(ctx, &v1.CreatePrefixRequest{
-								Cidr:      cmd.String(flagCidr),
+								Cidr:      cmd.String(flagCidr.Name),
 								Namespace: namespace(cmd),
 							})
 
@@ -80,13 +111,13 @@ func newApp() *cli.Command {
 						Name:  "get",
 						Usage: "get a prefix",
 						Flags: []cli.Flag{
-							cidrFlag("cidr of the prefix to get"),
-							namespaceFlag(),
+							flagCidr,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.GetPrefix(ctx, &v1.GetPrefixRequest{
-								Cidr:      cmd.String(flagCidr),
+								Cidr:      cmd.String(flagCidr.Name),
 								Namespace: namespace(cmd),
 							})
 
@@ -101,26 +132,17 @@ func newApp() *cli.Command {
 						Name:  "acquire",
 						Usage: "acquire a child prefix",
 						Flags: []cli.Flag{
-							&cli.StringFlag{
-								Name:  flagParent,
-								Usage: "parent prefix to acquire the child prefix from",
-							},
-							&cli.UintFlag{
-								Name:  flagLength,
-								Usage: "length of the child prefix to acquire",
-							},
-							&cli.StringFlag{
-								Name:  flagChildCidr,
-								Usage: "specific child cidr to acquire instead of a length",
-							},
-							namespaceFlag(),
+							flagParent,
+							flagLength,
+							flagChildCidr,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.AcquireChildPrefix(ctx, &v1.AcquireChildPrefixRequest{
-								Cidr:      cmd.String(flagParent),
-								Length:    uint32(cmd.Uint(flagLength)), // nolint:gosec
-								ChildCidr: optionalString(cmd, flagChildCidr),
+								Cidr:      cmd.String(flagParent.Name),
+								Length:    uint32(cmd.Uint(flagLength.Name)), // nolint:gosec
+								ChildCidr: optionalString(cmd, flagChildCidr.Name),
 								Namespace: namespace(cmd),
 							})
 
@@ -135,13 +157,13 @@ func newApp() *cli.Command {
 						Name:  "release",
 						Usage: "release a child prefix",
 						Flags: []cli.Flag{
-							cidrFlag("cidr of the child prefix to release"),
-							namespaceFlag(),
+							flagCidr,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.ReleaseChildPrefix(ctx, &v1.ReleaseChildPrefixRequest{
-								Cidr:      cmd.String(flagCidr),
+								Cidr:      cmd.String(flagCidr.Name),
 								Namespace: namespace(cmd),
 							})
 
@@ -159,7 +181,7 @@ func newApp() *cli.Command {
 						Name:  "list",
 						Usage: "list all prefixes",
 						Flags: []cli.Flag{
-							namespaceFlag(),
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
@@ -180,13 +202,13 @@ func newApp() *cli.Command {
 						Name:  "usage",
 						Usage: "get the usage of a prefix",
 						Flags: []cli.Flag{
-							cidrFlag("cidr of the prefix to get the usage for"),
-							namespaceFlag(),
+							flagCidr,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.PrefixUsage(ctx, &v1.PrefixUsageRequest{
-								Cidr:      cmd.String(flagCidr),
+								Cidr:      cmd.String(flagCidr.Name),
 								Namespace: namespace(cmd),
 							})
 
@@ -194,7 +216,7 @@ func newApp() *cli.Command {
 								return err
 							}
 							printOut(cmd, "prefix:%q available ips:%d acquired ips:%d available smallest prefixes:%d acquired prefixes:%d\n",
-								cmd.String(flagCidr),
+								cmd.String(flagCidr.Name),
 								result.GetAvailableIps(),
 								result.GetAcquiredIps(),
 								result.GetAvailableSmallestPrefixes(),
@@ -210,13 +232,13 @@ func newApp() *cli.Command {
 						Name:  "delete",
 						Usage: "delete a prefix",
 						Flags: []cli.Flag{
-							cidrFlag("cidr of the prefix to delete"),
-							namespaceFlag(),
+							flagCidr,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.DeletePrefix(ctx, &v1.DeletePrefixRequest{
-								Cidr:      cmd.String(flagCidr),
+								Cidr:      cmd.String(flagCidr.Name),
 								Namespace: namespace(cmd),
 							})
 
@@ -238,21 +260,15 @@ func newApp() *cli.Command {
 						Name:  "acquire",
 						Usage: "acquire a ip",
 						Flags: []cli.Flag{
-							&cli.StringFlag{
-								Name:  flagPrefix,
-								Usage: "prefix to acquire the ip from",
-							},
-							&cli.StringFlag{
-								Name:  flagIP,
-								Usage: "specific ip to acquire instead of the next available one",
-							},
-							namespaceFlag(),
+							flagPrefix,
+							flagIP,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.AcquireIP(ctx, &v1.AcquireIPRequest{
-								PrefixCidr: cmd.String(flagPrefix),
-								Ip:         optionalString(cmd, flagIP),
+								PrefixCidr: cmd.String(flagPrefix.Name),
+								Ip:         optionalString(cmd, flagIP.Name),
 								Namespace:  namespace(cmd),
 							})
 
@@ -267,21 +283,15 @@ func newApp() *cli.Command {
 						Name:  "release",
 						Usage: "release a ip",
 						Flags: []cli.Flag{
-							&cli.StringFlag{
-								Name:  flagIP,
-								Usage: "ip to release",
-							},
-							&cli.StringFlag{
-								Name:  flagPrefix,
-								Usage: "prefix the ip belongs to",
-							},
-							namespaceFlag(),
+							flagIP,
+							flagPrefix,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.ReleaseIP(ctx, &v1.ReleaseIPRequest{
-								Ip:         cmd.String(flagIP),
-								PrefixCidr: cmd.String(flagPrefix),
+								Ip:         cmd.String(flagIP.Name),
+								PrefixCidr: cmd.String(flagPrefix.Name),
 								Namespace:  namespace(cmd),
 							})
 
@@ -296,16 +306,13 @@ func newApp() *cli.Command {
 						Name:  "list",
 						Usage: "list all ips of a prefix",
 						Flags: []cli.Flag{
-							&cli.StringFlag{
-								Name:  flagPrefix,
-								Usage: "prefix to list the ips for",
-							},
-							namespaceFlag(),
+							flagPrefix,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.ListIPs(ctx, &v1.ListIPsRequest{
-								PrefixCidr: cmd.String(flagPrefix),
+								PrefixCidr: cmd.String(flagPrefix.Name),
 								Namespace:  namespace(cmd),
 							})
 
@@ -329,18 +336,18 @@ func newApp() *cli.Command {
 						Name:  "create",
 						Usage: "create a namespace",
 						Flags: []cli.Flag{
-							namespaceFlag(),
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							_, err := c.CreateNamespace(ctx, &v1.CreateNamespaceRequest{
-								Namespace: cmd.String(flagNamespace),
+								Namespace: cmd.String(flagNamespace.Name),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(cmd, "namespace:%q created\n", cmd.String(flagNamespace))
+							printOut(cmd, "namespace:%q created\n", cmd.String(flagNamespace.Name))
 							return nil
 						},
 					},
@@ -364,18 +371,18 @@ func newApp() *cli.Command {
 						Name:  "delete",
 						Usage: "delete a namespace",
 						Flags: []cli.Flag{
-							namespaceFlag(),
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							_, err := c.DeleteNamespace(ctx, &v1.DeleteNamespaceRequest{
-								Namespace: cmd.String(flagNamespace),
+								Namespace: cmd.String(flagNamespace.Name),
 							})
 
 							if err != nil {
 								return err
 							}
-							printOut(cmd, "namespace:%q deleted\n", cmd.String(flagNamespace))
+							printOut(cmd, "namespace:%q deleted\n", cmd.String(flagNamespace.Name))
 							return nil
 						},
 					},
@@ -389,7 +396,7 @@ func newApp() *cli.Command {
 						Name:  "create",
 						Usage: "create a json file of the whole ipam db for backup purpose",
 						Flags: []cli.Flag{
-							namespaceFlag(),
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
@@ -407,15 +414,12 @@ func newApp() *cli.Command {
 						Name:  "restore",
 						Usage: "load the whole ipam db from json file, previously created, only works if database is already empty",
 						Flags: []cli.Flag{
-							&cli.StringFlag{
-								Name:  flagFile,
-								Usage: "file containing the json dump to restore",
-							},
-							namespaceFlag(),
+							flagFile,
+							flagNamespace,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
-							json, err := os.ReadFile(cmd.String(flagFile))
+							json, err := os.ReadFile(cmd.String(flagFile.Name))
 							if err != nil {
 								return err
 							}
@@ -459,28 +463,13 @@ func printOut(cmd *cli.Command, format string, args ...any) {
 	_, _ = fmt.Fprintf(cmd.Root().Writer, format, args...)
 }
 
-func cidrFlag(usage string) cli.Flag {
-	return &cli.StringFlag{
-		Name:  flagCidr,
-		Usage: usage,
-	}
-}
-
-func namespaceFlag() cli.Flag {
-	return &cli.StringFlag{
-		Name:    flagNamespace,
-		Usage:   "namespace to operate in",
-		Sources: cli.EnvVars("GOIPAM_CLI_NAMESPACE"),
-	}
-}
-
 // namespace returns the namespace if it was set, nil otherwise. This keeps the
 // optional namespace semantics of the underlying protobuf messages intact.
 func namespace(cmd *cli.Command) *string {
-	if !cmd.IsSet(flagNamespace) {
+	if !cmd.IsSet(flagNamespace.Name) {
 		return nil
 	}
-	value := cmd.String(flagNamespace)
+	value := cmd.String(flagNamespace.Name)
 	if value == "" {
 		return nil
 	}
@@ -508,7 +497,7 @@ func client(cmd *cli.Command) apiv1connect.IpamServiceClient {
 
 	return apiv1connect.NewIpamServiceClient(
 		httpClient,
-		cmd.String(flagServerEndpoint),
+		cmd.String(flagServerEndpoint.Name),
 		connect.WithGRPC(),
 		compress.WithAll(compress.LevelBalanced),
 	)

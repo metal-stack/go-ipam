@@ -34,6 +34,8 @@ func newTestServer(t *testing.T) (string, *http.Client) {
 	return server.URL, server.Client()
 }
 
+// runCLI runs the app with the given args. The flags are package level vars
+// which hold parse state, therefore tests calling runCLI must not run in parallel.
 func runCLI(t *testing.T, endpoint string, httpClient *http.Client, args ...string) (string, error) {
 	t.Helper()
 	app := newApp()
@@ -44,7 +46,7 @@ func runCLI(t *testing.T, endpoint string, httpClient *http.Client, args ...stri
 		metadataHTTPClient: httpClient,
 	}
 
-	cmdArgs := append([]string{"cli", "--" + flagServerEndpoint, endpoint}, args...)
+	cmdArgs := append([]string{"cli", "--" + flagServerEndpoint.Name, endpoint}, args...)
 	err := app.Run(t.Context(), cmdArgs)
 	return out.String(), err
 }
@@ -84,27 +86,27 @@ func TestAppHasAllCommandsAndFlags(t *testing.T) {
 	for _, f := range app.Flags {
 		globalFlags = append(globalFlags, f.Names()...)
 	}
-	assert.Contains(t, globalFlags, flagServerEndpoint)
+	assert.Contains(t, globalFlags, flagServerEndpoint.Name)
 
 	tests := []struct {
 		path  []string
 		flags []string
 	}{
-		{[]string{"prefix", "create"}, []string{flagCidr, flagNamespace}},
-		{[]string{"prefix", "get"}, []string{flagCidr, flagNamespace}},
-		{[]string{"prefix", "acquire"}, []string{flagParent, flagLength, flagChildCidr, flagNamespace}},
-		{[]string{"prefix", "release"}, []string{flagCidr, flagNamespace}},
-		{[]string{"prefix", "list"}, []string{flagNamespace}},
-		{[]string{"prefix", "usage"}, []string{flagCidr, flagNamespace}},
-		{[]string{"prefix", "delete"}, []string{flagCidr, flagNamespace}},
-		{[]string{"ip", "acquire"}, []string{flagPrefix, flagIP, flagNamespace}},
-		{[]string{"ip", "release"}, []string{flagIP, flagPrefix, flagNamespace}},
-		{[]string{"ip", "list"}, []string{flagPrefix, flagNamespace}},
-		{[]string{"namespace", "create"}, []string{flagNamespace}},
+		{[]string{"prefix", "create"}, []string{flagCidr.Name, flagNamespace.Name}},
+		{[]string{"prefix", "get"}, []string{flagCidr.Name, flagNamespace.Name}},
+		{[]string{"prefix", "acquire"}, []string{flagParent.Name, flagLength.Name, flagChildCidr.Name, flagNamespace.Name}},
+		{[]string{"prefix", "release"}, []string{flagCidr.Name, flagNamespace.Name}},
+		{[]string{"prefix", "list"}, []string{flagNamespace.Name}},
+		{[]string{"prefix", "usage"}, []string{flagCidr.Name, flagNamespace.Name}},
+		{[]string{"prefix", "delete"}, []string{flagCidr.Name, flagNamespace.Name}},
+		{[]string{"ip", "acquire"}, []string{flagPrefix.Name, flagIP.Name, flagNamespace.Name}},
+		{[]string{"ip", "release"}, []string{flagIP.Name, flagPrefix.Name, flagNamespace.Name}},
+		{[]string{"ip", "list"}, []string{flagPrefix.Name, flagNamespace.Name}},
+		{[]string{"namespace", "create"}, []string{flagNamespace.Name}},
 		{[]string{"namespace", "list"}, nil},
-		{[]string{"namespace", "delete"}, []string{flagNamespace}},
-		{[]string{"backup", "create"}, []string{flagNamespace}},
-		{[]string{"backup", "restore"}, []string{flagFile, flagNamespace}},
+		{[]string{"namespace", "delete"}, []string{flagNamespace.Name}},
+		{[]string{"backup", "create"}, []string{flagNamespace.Name}},
+		{[]string{"backup", "restore"}, []string{flagFile.Name, flagNamespace.Name}},
 		{[]string{"version"}, nil},
 	}
 
@@ -132,7 +134,6 @@ func TestAppAliases(t *testing.T) {
 }
 
 func TestPrefixCommands(t *testing.T) {
-	t.Parallel()
 	endpoint, httpClient := newTestServer(t)
 
 	out, err := runCLI(t, endpoint, httpClient, "prefix", "create", "--cidr", "192.168.0.0/16")
@@ -170,7 +171,6 @@ func TestPrefixCommands(t *testing.T) {
 }
 
 func TestPrefixAcquireByLength(t *testing.T) {
-	t.Parallel()
 	endpoint, httpClient := newTestServer(t)
 
 	_, err := runCLI(t, endpoint, httpClient, "prefix", "create", "--cidr", "10.10.0.0/16")
@@ -182,7 +182,6 @@ func TestPrefixAcquireByLength(t *testing.T) {
 }
 
 func TestIPCommands(t *testing.T) {
-	t.Parallel()
 	endpoint, httpClient := newTestServer(t)
 
 	_, err := runCLI(t, endpoint, httpClient, "prefix", "create", "--cidr", "10.0.0.0/24")
@@ -210,7 +209,6 @@ func TestIPCommands(t *testing.T) {
 }
 
 func TestNamespaceCommands(t *testing.T) {
-	t.Parallel()
 	endpoint, httpClient := newTestServer(t)
 
 	out, err := runCLI(t, endpoint, httpClient, "namespace", "create", "--namespace", "tenant-a")
@@ -250,7 +248,6 @@ func TestNamespaceCommands(t *testing.T) {
 }
 
 func TestNamespaceScopedIPCommands(t *testing.T) {
-	t.Parallel()
 	endpoint, httpClient := newTestServer(t)
 
 	_, err := runCLI(t, endpoint, httpClient, "namespace", "create", "--namespace", "tenant-a")
@@ -272,7 +269,6 @@ func TestNamespaceScopedIPCommands(t *testing.T) {
 }
 
 func TestVersionCommand(t *testing.T) {
-	t.Parallel()
 	endpoint, httpClient := newTestServer(t)
 
 	out, err := runCLI(t, endpoint, httpClient, "version")
@@ -284,8 +280,6 @@ func TestVersionCommand(t *testing.T) {
 }
 
 func TestBackupCommands(t *testing.T) {
-	t.Parallel()
-
 	sourceEndpoint, sourceClient := newTestServer(t)
 	_, err := runCLI(t, sourceEndpoint, sourceClient, "prefix", "create", "--cidr", "192.168.10.0/24")
 	require.NoError(t, err)
@@ -308,7 +302,6 @@ func TestBackupCommands(t *testing.T) {
 }
 
 func TestBackupRestoreMissingFile(t *testing.T) {
-	t.Parallel()
 	endpoint, httpClient := newTestServer(t)
 
 	_, err := runCLI(t, endpoint, httpClient, "backup", "restore", "--file", filepath.Join(t.TempDir(), "does-not-exist.json"))
@@ -316,7 +309,6 @@ func TestBackupRestoreMissingFile(t *testing.T) {
 }
 
 func TestCommandErrorsAreReturned(t *testing.T) {
-	t.Parallel()
 	endpoint, httpClient := newTestServer(t)
 
 	_, err := runCLI(t, endpoint, httpClient, "prefix", "get", "--cidr", "203.0.113.0/24")
