@@ -525,6 +525,10 @@ func (i *ipamer) newPrefix(cidr, parentCidr string) (*Prefix, error) {
 		isParent:               false,
 	}
 
+	if ipnet.Bits() == 31 || ipnet.Bits() == 127 {
+		return p, nil
+	}
+
 	// TODO: this should not be done for /31 ipv4 prefixes and /127 ipv6 prefixes
 	// First ip in the prefix and broadcast is blocked.
 	iprange := netipx.RangeOfPrefix(ipnet)
