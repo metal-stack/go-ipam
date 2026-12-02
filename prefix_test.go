@@ -237,13 +237,10 @@ func TestIpamer_ListIPs(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, prefix)
 
-		// network and broadcast are blocked on creation and are listed as well
+		// network and broadcast are blocked on creation but not listed
 		ips, err := ipam.ListIPs(ctx, cidr)
 		require.NoError(t, err)
-		require.ElementsMatch(t, []string{"192.168.0.0", "192.168.0.255"}, ipStrings(ips))
-		for _, ip := range ips {
-			require.Equal(t, cidr, ip.ParentPrefix)
-		}
+		require.Empty(t, ips)
 
 		_, err = ipam.AcquireSpecificIP(ctx, cidr, "192.168.0.10")
 		require.NoError(t, err)
@@ -252,7 +249,7 @@ func TestIpamer_ListIPs(t *testing.T) {
 
 		ips, err = ipam.ListIPs(ctx, cidr)
 		require.NoError(t, err)
-		require.ElementsMatch(t, []string{"192.168.0.0", "192.168.0.10", "192.168.0.20", "192.168.0.255"}, ipStrings(ips))
+		require.ElementsMatch(t, []string{"192.168.0.10", "192.168.0.20"}, ipStrings(ips))
 		for _, ip := range ips {
 			require.Equal(t, cidr, ip.ParentPrefix)
 		}
@@ -262,26 +259,26 @@ func TestIpamer_ListIPs(t *testing.T) {
 
 		ips, err = ipam.ListIPs(ctx, cidr)
 		require.NoError(t, err)
-		require.ElementsMatch(t, []string{"192.168.0.0", "192.168.0.20", "192.168.0.255"}, ipStrings(ips))
+		require.ElementsMatch(t, []string{"192.168.0.20"}, ipStrings(ips))
 
-		// IPv6, only the network address is blocked
+		// IPv6, only the network address is blocked, but not listed
 		const cidr6 = "2001:db8:85a3::/120"
 		_, err = ipam.NewPrefix(ctx, cidr6)
 		require.NoError(t, err)
 
 		ips, err = ipam.ListIPs(ctx, cidr6)
 		require.NoError(t, err)
-		require.ElementsMatch(t, []string{"2001:db8:85a3::"}, ipStrings(ips))
-		for _, ip := range ips {
-			require.Equal(t, cidr6, ip.ParentPrefix)
-		}
+		require.Empty(t, ips)
 
 		_, err = ipam.AcquireSpecificIP(ctx, cidr6, "2001:db8:85a3::1")
 		require.NoError(t, err)
 
 		ips, err = ipam.ListIPs(ctx, cidr6)
 		require.NoError(t, err)
-		require.ElementsMatch(t, []string{"2001:db8:85a3::", "2001:db8:85a3::1"}, ipStrings(ips))
+		require.ElementsMatch(t, []string{"2001:db8:85a3::1"}, ipStrings(ips))
+		for _, ip := range ips {
+			require.Equal(t, cidr6, ip.ParentPrefix)
+		}
 
 		// Unknown prefix
 		ips, err = ipam.ListIPs(ctx, "10.0.0.0/24")
@@ -326,17 +323,17 @@ func TestIpamer_ListIPsNamespaced(t *testing.T) {
 
 		ips, err := ipam.ListIPs(nsCtx, cidr)
 		require.NoError(t, err)
-		require.Len(t, ips, 3)
+		require.Len(t, ips, 1)
 		for _, ip := range ips {
-			require.NotEqual(t, "10.100.0.1", ip.IP.String())
+			require.Equal(t, "10.100.0.2", ip.IP.String())
 			require.Equal(t, cidr, ip.ParentPrefix)
 		}
 
 		ips, err = ipam.ListIPs(ctx, cidr)
 		require.NoError(t, err)
-		require.Len(t, ips, 3)
+		require.Len(t, ips, 1)
 		for _, ip := range ips {
-			require.NotEqual(t, "10.100.0.2", ip.IP.String())
+			require.Equal(t, "10.100.0.1", ip.IP.String())
 			require.Equal(t, cidr, ip.ParentPrefix)
 		}
 	})

@@ -417,6 +417,15 @@ func (i *ipamer) ListIPs(ctx context.Context, prefixCidr string) ([]*IP, error) 
 	if err != nil {
 		return nil, err
 	}
+	ipnet, err := netip.ParsePrefix(prefix.Cidr)
+	if err != nil {
+		return nil, fmt.Errorf("unable to parse cidr:%s %w", prefix.Cidr, err)
+	}
+	// network and, for ipv4, broadcast are reserved in newPrefix and must not be listed
+	iprange := netipx.RangeOfPrefix(ipnet)
+	network := iprange.From()
+	broadcast := iprange.To()
+
 	var ips []*IP
 	for ip, ok := range prefix.ips {
 		if !ok {
@@ -425,6 +434,9 @@ func (i *ipamer) ListIPs(ctx context.Context, prefixCidr string) ([]*IP, error) 
 		nip, err := netip.ParseAddr(ip)
 		if err != nil {
 			return nil, err
+		}
+		if nip == network || (nip.Is4() && nip == broadcast) {
+			continue
 		}
 		ips = append(ips, &IP{
 			IP:           nip,
@@ -513,7 +525,7 @@ func (i *ipamer) newPrefix(cidr, parentCidr string) (*Prefix, error) {
 		isParent:               false,
 	}
 
-	// FIXME: should this be done by the user ?
+	// TODO: this should not be done for /31 ipv4 prefixes and /127 ipv6 prefixes
 	// First ip in the prefix and broadcast is blocked.
 	iprange := netipx.RangeOfPrefix(ipnet)
 	p.ips[iprange.From().String()] = true
