@@ -280,6 +280,48 @@ func TestIpamer_ListIPs(t *testing.T) {
 			require.Equal(t, cidr6, ip.ParentPrefix)
 		}
 
+		// IPv4 /31, network and broadcast are not reserved and must be listed
+		const cidr31 = "10.1.0.0/31"
+		_, err = ipam.NewPrefix(ctx, cidr31)
+		require.NoError(t, err)
+
+		ips, err = ipam.ListIPs(ctx, cidr31)
+		require.NoError(t, err)
+		require.Empty(t, ips)
+
+		_, err = ipam.AcquireSpecificIP(ctx, cidr31, "10.1.0.0")
+		require.NoError(t, err)
+		_, err = ipam.AcquireSpecificIP(ctx, cidr31, "10.1.0.1")
+		require.NoError(t, err)
+
+		ips, err = ipam.ListIPs(ctx, cidr31)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"10.1.0.0", "10.1.0.1"}, ipStrings(ips))
+		for _, ip := range ips {
+			require.Equal(t, cidr31, ip.ParentPrefix)
+		}
+
+		// IPv6 /127, the network address is not reserved and must be listed
+		const cidr127 = "2001:db8:85a4::/127"
+		_, err = ipam.NewPrefix(ctx, cidr127)
+		require.NoError(t, err)
+
+		ips, err = ipam.ListIPs(ctx, cidr127)
+		require.NoError(t, err)
+		require.Empty(t, ips)
+
+		_, err = ipam.AcquireSpecificIP(ctx, cidr127, "2001:db8:85a4::")
+		require.NoError(t, err)
+		_, err = ipam.AcquireSpecificIP(ctx, cidr127, "2001:db8:85a4::1")
+		require.NoError(t, err)
+
+		ips, err = ipam.ListIPs(ctx, cidr127)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"2001:db8:85a4::", "2001:db8:85a4::1"}, ipStrings(ips))
+		for _, ip := range ips {
+			require.Equal(t, cidr127, ip.ParentPrefix)
+		}
+
 		// Unknown prefix
 		ips, err = ipam.ListIPs(ctx, "10.0.0.0/24")
 		require.ErrorIs(t, err, ErrNotFound)
@@ -1294,6 +1336,46 @@ func TestIpamer_DeletePrefix(t *testing.T) {
 		require.NoError(t, err)
 		_, err = ipam.DeletePrefix(ctx, prefix.Cidr)
 		require.NoError(t, err)
+	})
+}
+
+func TestIpamer_DeletePointToPointPrefix(t *testing.T) {
+	ctx := t.Context()
+
+	tests := []struct {
+		cidr        string
+		childLength uint8
+		ips         []string
+	}{
+		{cidr: "10.1.0.0/31", childLength: 32, ips: []string{"10.1.0.0", "10.1.0.1"}},
+		{cidr: "2001:db8:85a4::/127", childLength: 128, ips: []string{"2001:db8:85a4::", "2001:db8:85a4::1"}},
+	}
+
+	testWithBackends(t, func(t *testing.T, ipam *ipamer) {
+		for _, tt := range tests {
+			prefix, err := ipam.NewPrefix(ctx, tt.cidr)
+			require.NoError(t, err)
+			require.False(t, prefix.hasIPs())
+
+			// every single acquired ip must prevent deletion
+			for _, ipStr := range tt.ips {
+				_, err = ipam.AcquireSpecificIP(ctx, tt.cidr, ipStr)
+				require.NoError(t, err)
+
+				_, err = ipam.DeletePrefix(ctx, tt.cidr)
+				require.Error(t, err)
+				require.Equal(t, fmt.Sprintf("prefix %s has ips, delete prefix not possible", tt.cidr), err.Error())
+
+				_, err = ipam.AcquireChildPrefix(ctx, tt.cidr, tt.childLength)
+				require.Error(t, err)
+				require.Equal(t, fmt.Sprintf("prefix %s has ips, acquire child prefix not possible", tt.cidr), err.Error())
+
+				require.NoError(t, ipam.ReleaseIPFromPrefix(ctx, tt.cidr, ipStr))
+			}
+
+			_, err = ipam.DeletePrefix(ctx, tt.cidr)
+			require.NoError(t, err)
+		}
 	})
 }
 
