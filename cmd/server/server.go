@@ -144,19 +144,23 @@ func newLoggingInterceptor(log *slog.Logger) connect.UnaryInterceptorFunc {
 	interceptor := func(next connect.UnaryFunc) connect.UnaryFunc {
 		return connect.UnaryFunc(func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			var (
-				procedure = req.Spec().Procedure
-				request   = req.Any()
+				log     = log.With("procedure", req.Spec().Procedure)
+				request = req.Any()
+				start   = time.Now()
 			)
-			if procedure == apiv1connect.IpamServiceVersionProcedure {
+
+			if req.Spec().Procedure == apiv1connect.IpamServiceVersionProcedure {
 				return next(ctx, req)
 			}
-			log.Debug("call", "proc", procedure, "req", request)
 
 			response, err := next(ctx, req)
+
+			log = log.With("duration", time.Since(start).String())
+
 			if err != nil {
-				log.Error("call", "proc", procedure, "error", err)
+				log.Error("call", "error", err)
 			} else {
-				log.Debug("call", "proc", procedure, "req", request, "resp", response.Any())
+				log.Debug("call", "req", request, "resp", response.Any())
 			}
 
 			return response, err
