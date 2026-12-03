@@ -421,10 +421,15 @@ func (i *ipamer) ListIPs(ctx context.Context, prefixCidr string) ([]*IP, error) 
 	if err != nil {
 		return nil, fmt.Errorf("unable to parse cidr:%s %w", prefix.Cidr, err)
 	}
-	// network and, for ipv4, broadcast are reserved in newPrefix and must not be listed
-	iprange := netipx.RangeOfPrefix(ipnet)
-	network := iprange.From()
-	broadcast := iprange.To()
+
+	var (
+		// network and, for ipv4, broadcast are reserved in newPrefix and must not be listed,
+		// except for point-to-point prefixes (/31 and /127) where all ips are usable.
+		reserved  = reservesNetworkAndBroadcast(ipnet)
+		iprange   = netipx.RangeOfPrefix(ipnet)
+		network   = iprange.From()
+		broadcast = iprange.To()
+	)
 
 	var ips []*IP
 	for ip, ok := range prefix.ips {
@@ -435,7 +440,8 @@ func (i *ipamer) ListIPs(ctx context.Context, prefixCidr string) ([]*IP, error) 
 		if err != nil {
 			return nil, err
 		}
-		if nip == network || (nip.Is4() && nip == broadcast) {
+
+		if reserved && (nip == network || (nip.Is4() && nip == broadcast)) {
 			continue
 		}
 		ips = append(ips, &IP{
@@ -503,6 +509,19 @@ func PrefixesOverlapping(existingPrefixes []string, newPrefixes []string) error 
 	return nil
 }
 
+// reservesNetworkAndBroadcast reports whether the network and, for ipv4, the broadcast address
+// of the given prefix are reserved. Point-to-point prefixes (/31 ipv4, /127 ipv6, RFC 3021 / RFC 6164)
+// have no reserved addresses.
+func reservesNetworkAndBroadcast(ipnet netip.Prefix) bool {
+	if ipnet.Addr().Is4() && ipnet.Bits() == 31 {
+		return false
+	}
+	if ipnet.Addr().Is6() && ipnet.Bits() == 127 {
+		return false
+	}
+	return true
+}
+
 // newPrefix create a new Prefix from a string notation.
 func (i *ipamer) newPrefix(cidr, parentCidr string) (*Prefix, error) {
 	ipnet, err := netip.ParsePrefix(cidr)
@@ -525,7 +544,10 @@ func (i *ipamer) newPrefix(cidr, parentCidr string) (*Prefix, error) {
 		isParent:               false,
 	}
 
-	// TODO: this should not be done for /31 ipv4 prefixes and /127 ipv6 prefixes
+	if !reservesNetworkAndBroadcast(ipnet) {
+		return p, nil
+	}
+
 	// First ip in the prefix and broadcast is blocked.
 	iprange := netipx.RangeOfPrefix(ipnet)
 	p.ips[iprange.From().String()] = true
@@ -637,13 +659,16 @@ func (p *Prefix) hasIPs() bool {
 	if err != nil {
 		return false
 	}
-	if ipprefix.Addr().Is4() && len(p.ips) > 2 {
-		return true
+	// network and, for ipv4, broadcast are reserved in newPrefix,
+	// except for point-to-point prefixes (/31 and /127) where nothing is reserved.
+	reserved := 0
+	if reservesNetworkAndBroadcast(ipprefix) {
+		reserved = 1
+		if ipprefix.Addr().Is4() {
+			reserved = 2
+		}
 	}
-	if ipprefix.Addr().Is6() && len(p.ips) > 1 {
-		return true
-	}
-	return false
+	return len(p.ips) > reserved
 }
 
 // availableips return the number of ips available in this Prefix
