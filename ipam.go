@@ -56,6 +56,14 @@ type Ipamer interface {
 	// The reserved network and (IPv4) broadcast address of a prefix are not allocations and cannot be released.
 	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
 	ReleaseIPFromPrefix(ctx context.Context, prefixCidr, ip string) error
+	// SetPrefixNetworkAndBroadcastAllocatable makes the network and the (IPv4)
+	// broadcast address of an existing prefix allocatable (true) or reserved (false).
+	// Making them allocatable is always possible and frees both addresses for allocation.
+	// Reserving them again fails with an AlreadyAllocatedError while either address is allocated.
+	// Reserving an already reserved prefix restores reservation entries missing from the stored data.
+	// If the Prefix is not found an NotFoundError is returned.
+	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
+	SetPrefixNetworkAndBroadcastAllocatable(ctx context.Context, prefixCidr string, allocatable bool) (*Prefix, error)
 	// Dump all stored prefixes as json formatted string
 	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
 	Dump(ctx context.Context) (string, error)

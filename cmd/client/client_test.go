@@ -93,6 +93,7 @@ func TestAppHasAllCommandsAndFlags(t *testing.T) {
 		flags []string
 	}{
 		{[]string{"prefix", "create"}, []string{flagCidr.Name, flagNamespace.Name, flagNetworkAndBroadcastAllocatable.Name}},
+		{[]string{"prefix", "update"}, []string{flagCidr.Name, flagNamespace.Name, flagSetNetworkAndBroadcastAllocatable.Name}},
 		{[]string{"prefix", "get"}, []string{flagCidr.Name, flagNamespace.Name}},
 		{[]string{"prefix", "acquire"}, []string{flagParent.Name, flagLength.Name, flagChildCidr.Name, flagNamespace.Name}},
 		{[]string{"prefix", "release"}, []string{flagCidr.Name, flagNamespace.Name}},
@@ -197,6 +198,38 @@ func TestPrefixNetworkAndBroadcastAllocatable(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, `ip:"10.20.1.0"`)
 	assert.Contains(t, out, `ip:"10.20.1.3"`)
+}
+
+func TestPrefixUpdateNetworkAndBroadcastAllocatable(t *testing.T) {
+	endpoint, httpClient := newTestServer(t)
+
+	_, err := runCLI(t, endpoint, httpClient, "prefix", "create", "--cidr", "10.21.0.0/30")
+	require.NoError(t, err)
+
+	// the flag has no default, it must be given
+	_, err = runCLI(t, endpoint, httpClient, "prefix", "update", "--cidr", "10.21.0.0/30")
+	require.Error(t, err)
+
+	out, err := runCLI(t, endpoint, httpClient, "prefix", "update", "--cidr", "10.21.0.0/30", "--network-and-broadcast-allocatable")
+	require.NoError(t, err)
+	assert.Contains(t, out, `prefix:"10.21.0.0/30" network and broadcast allocatable:true`)
+
+	_, err = runCLI(t, endpoint, httpClient, "ip", "acquire", "--prefix", "10.21.0.0/30", "--ip", "10.21.0.0")
+	require.NoError(t, err)
+
+	// reserving fails while the network address is allocated
+	_, err = runCLI(t, endpoint, httpClient, "prefix", "update", "--cidr", "10.21.0.0/30", "--network-and-broadcast-allocatable=false")
+	require.Error(t, err)
+
+	_, err = runCLI(t, endpoint, httpClient, "ip", "release", "--prefix", "10.21.0.0/30", "--ip", "10.21.0.0")
+	require.NoError(t, err)
+	out, err = runCLI(t, endpoint, httpClient, "prefix", "update", "--cidr", "10.21.0.0/30", "--network-and-broadcast-allocatable=false")
+	require.NoError(t, err)
+	assert.Contains(t, out, `prefix:"10.21.0.0/30" network and broadcast allocatable:false`)
+
+	out, err = runCLI(t, endpoint, httpClient, "prefix", "get", "--cidr", "10.21.0.0/30")
+	require.NoError(t, err)
+	assert.Contains(t, out, `network and broadcast allocatable:false`)
 }
 
 func TestPrefixAcquireByLength(t *testing.T) {
