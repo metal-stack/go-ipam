@@ -38,6 +38,15 @@ var (
 		Name:  "cidr",
 		Usage: "cidr of the prefix",
 	}
+	flagNetworkAndBroadcastAllocatable = &cli.BoolFlag{
+		Name:  "network-and-broadcast-allocatable",
+		Usage: "make the network and (IPv4) broadcast address of the prefix allocatable",
+	}
+	flagSetNetworkAndBroadcastAllocatable = &cli.BoolFlag{
+		Name:     "network-and-broadcast-allocatable",
+		Usage:    "make the network and (IPv4) broadcast address of the prefix allocatable (true) or reserved (false)",
+		Required: true,
+	}
 	flagParent = &cli.StringFlag{
 		Name:  "parent",
 		Usage: "parent prefix to acquire the child prefix from",
@@ -92,12 +101,14 @@ func newApp() *cli.Command {
 						Flags: []cli.Flag{
 							flagCidr,
 							flagNamespace,
+							flagNetworkAndBroadcastAllocatable,
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							c := client(cmd)
 							result, err := c.CreatePrefix(ctx, &v1.CreatePrefixRequest{
-								Cidr:      cmd.String(flagCidr.Name),
-								Namespace: namespace(cmd),
+								Cidr:                           cmd.String(flagCidr.Name),
+								Namespace:                      namespace(cmd),
+								NetworkAndBroadcastAllocatable: cmd.Bool(flagNetworkAndBroadcastAllocatable.Name),
 							})
 
 							if err != nil {
@@ -124,7 +135,30 @@ func newApp() *cli.Command {
 							if err != nil {
 								return err
 							}
-							printOut(cmd, "prefix:%q parent:%q\n", result.GetPrefix().GetCidr(), result.GetPrefix().GetParentCidr())
+							printOut(cmd, "prefix:%q parent:%q network and broadcast allocatable:%t\n", result.GetPrefix().GetCidr(), result.GetPrefix().GetParentCidr(), result.GetPrefix().GetNetworkAndBroadcastAllocatable())
+							return nil
+						},
+					},
+					{
+						Name:  "update",
+						Usage: "update a prefix",
+						Flags: []cli.Flag{
+							flagCidr,
+							flagNamespace,
+							flagSetNetworkAndBroadcastAllocatable,
+						},
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							c := client(cmd)
+							result, err := c.SetPrefixNetworkAndBroadcastAllocatable(ctx, &v1.SetPrefixNetworkAndBroadcastAllocatableRequest{
+								Cidr:                           cmd.String(flagCidr.Name),
+								Namespace:                      namespace(cmd),
+								NetworkAndBroadcastAllocatable: cmd.Bool(flagSetNetworkAndBroadcastAllocatable.Name),
+							})
+
+							if err != nil {
+								return err
+							}
+							printOut(cmd, "prefix:%q network and broadcast allocatable:%t\n", result.GetPrefix().GetCidr(), result.GetPrefix().GetNetworkAndBroadcastAllocatable())
 							return nil
 						},
 					},

@@ -14,8 +14,12 @@ const (
 // Ipamer can be used to do IPAM stuff.
 type Ipamer interface {
 	// NewPrefix creates a new Prefix from a string notation.
+	// By default the network and the (IPv4) broadcast address are reserved;
+	// pass WithNetworkAndBroadcastAllocatable to keep them allocatable.
+	// That setting is unknown to versions of go-ipam before it was introduced, which drop it whenever they
+	// write a prefix. Do not run such a version against the same storage, regardless of the storage used.
 	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
-	NewPrefix(ctx context.Context, cidr string) (*Prefix, error)
+	NewPrefix(ctx context.Context, cidr string, opts ...PrefixOption) (*Prefix, error)
 	// DeletePrefix delete a Prefix from a string notation.
 	// If the Prefix is not found an NotFoundError is returned.
 	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
@@ -49,8 +53,17 @@ type Ipamer interface {
 	ListIPs(ctx context.Context, prefixCidr string) ([]*IP, error)
 	// ReleaseIPFromPrefix will release the given IP for later usage.
 	// If the Prefix or the IP is not found an NotFoundError is returned.
+	// The reserved network and (IPv4) broadcast address of a prefix are not allocations and cannot be released.
 	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
 	ReleaseIPFromPrefix(ctx context.Context, prefixCidr, ip string) error
+	// SetPrefixNetworkAndBroadcastAllocatable makes the network and the (IPv4)
+	// broadcast address of an existing prefix allocatable (true) or reserved (false).
+	// Making them allocatable is always possible and frees both addresses for allocation.
+	// Reserving them again fails with an AlreadyAllocatedError while either address is allocated.
+	// Reserving an already reserved prefix restores reservation entries missing from the stored data.
+	// If the Prefix is not found an NotFoundError is returned.
+	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
+	SetPrefixNetworkAndBroadcastAllocatable(ctx context.Context, prefixCidr string, allocatable bool) (*Prefix, error)
 	// Dump all stored prefixes as json formatted string
 	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
 	Dump(ctx context.Context) (string, error)
