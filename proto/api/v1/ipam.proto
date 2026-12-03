@@ -26,6 +26,9 @@ service IpamService {
 message Prefix {
   string cidr = 1;
   string parent_cidr = 2;
+  // network_and_broadcast_allocatable is true if the network and the (IPv4)
+  // broadcast address of this prefix are allocatable like any other address
+  bool network_and_broadcast_allocatable = 3;
 }
 message CreatePrefixResponse {
   Prefix prefix = 1;
@@ -45,6 +48,9 @@ message ReleaseChildPrefixResponse {
 message CreatePrefixRequest {
   string cidr = 1;
   optional string namespace = 2;
+  // network_and_broadcast_allocatable creates the prefix with the network
+  // and the (IPv4) broadcast address allocatable, e.g. for routed pools
+  bool network_and_broadcast_allocatable = 3;
 }
 message DeletePrefixRequest {
   string cidr = 1;

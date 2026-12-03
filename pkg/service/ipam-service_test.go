@@ -159,6 +159,89 @@ func TestIpamService(t *testing.T) {
 			counter++
 		}
 	})
+	t.Run("NetworkAndBroadcastAllocatable", func(t *testing.T) {
+		counter := 0
+		for _, client := range clients {
+			cidr := fmt.Sprintf("10.77.%d.0/29", counter)
+			network := fmt.Sprintf("10.77.%d.0", counter)
+			broadcast := fmt.Sprintf("10.77.%d.7", counter)
+
+			// created without reservation, network and broadcast are allocatable
+			result, err := client.CreatePrefix(t.Context(), &v1.CreatePrefixRequest{
+				Cidr:                           cidr,
+				NetworkAndBroadcastAllocatable: true,
+			})
+			require.NoError(t, err)
+			assert.True(t, result.GetPrefix().GetNetworkAndBroadcastAllocatable())
+
+			getresult, err := client.GetPrefix(t.Context(), &v1.GetPrefixRequest{Cidr: cidr})
+			require.NoError(t, err)
+			assert.True(t, getresult.GetPrefix().GetNetworkAndBroadcastAllocatable())
+
+			for _, ip := range []string{network, broadcast} {
+				ipresult, err := client.AcquireIP(t.Context(), &v1.AcquireIPRequest{
+					PrefixCidr: cidr,
+					Ip:         &ip,
+				})
+				require.NoError(t, err)
+				assert.Equal(t, ip, ipresult.GetIp().GetIp())
+			}
+			listresult, err := client.ListIPs(t.Context(), &v1.ListIPsRequest{PrefixCidr: cidr})
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{network, broadcast}, listresult.GetIp())
+
+			usage, err := client.PrefixUsage(t.Context(), &v1.PrefixUsageRequest{Cidr: cidr})
+			require.NoError(t, err)
+			assert.Equal(t, uint64(8), usage.GetAvailableIps())
+			assert.Equal(t, uint64(2), usage.GetAcquiredIps())
+
+			// they are ordinary allocations and can be released
+			_, err = client.ReleaseIP(t.Context(), &v1.ReleaseIPRequest{
+				PrefixCidr: cidr,
+				Ip:         network,
+			})
+			require.NoError(t, err)
+			counter++
+		}
+	})
+	t.Run("NetworkAndBroadcastReservedByDefault", func(t *testing.T) {
+		counter := 0
+		for _, client := range clients {
+			cidr := fmt.Sprintf("10.78.%d.0/29", counter)
+			network := fmt.Sprintf("10.78.%d.0", counter)
+			broadcast := fmt.Sprintf("10.78.%d.7", counter)
+
+			result, err := client.CreatePrefix(t.Context(), &v1.CreatePrefixRequest{Cidr: cidr})
+			require.NoError(t, err)
+			assert.False(t, result.GetPrefix().GetNetworkAndBroadcastAllocatable())
+
+			usage, err := client.PrefixUsage(t.Context(), &v1.PrefixUsageRequest{Cidr: cidr})
+			require.NoError(t, err)
+			assert.Equal(t, uint64(6), usage.GetAvailableIps())
+			assert.Equal(t, uint64(0), usage.GetAcquiredIps())
+
+			var connectErr *connect.Error
+			for _, reserved := range []string{network, broadcast} {
+				_, err = client.AcquireIP(t.Context(), &v1.AcquireIPRequest{
+					PrefixCidr: cidr,
+					Ip:         &reserved,
+				})
+				require.Error(t, err)
+				require.ErrorAs(t, err, &connectErr)
+				assert.Equal(t, connect.CodeAlreadyExists, connectErr.Code())
+
+				// a reserved address is not an allocation and cannot be released
+				_, err = client.ReleaseIP(t.Context(), &v1.ReleaseIPRequest{
+					PrefixCidr: cidr,
+					Ip:         reserved,
+				})
+				require.Error(t, err)
+				require.ErrorAs(t, err, &connectErr)
+				assert.Equal(t, connect.CodeInvalidArgument, connectErr.Code())
+			}
+			counter++
+		}
+	})
 }
 
 func TestIpamService_ListPrefixesNamespaced(t *testing.T) {

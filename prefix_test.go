@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -345,23 +346,23 @@ func TestIpamer_AcquireSpecificIP(t *testing.T) {
 		// IPv4
 		prefix, err := ipam.NewPrefix(ctx, "192.168.99.0/24")
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		// network an broadcast are blocked
-		require.Equal(t, uint64(2), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		// network and broadcast are reserved
+		require.Equal(t, uint64(0), prefix.acquiredips())
 		ip1, err := ipam.AcquireSpecificIP(ctx, prefix.Cidr, "192.168.99.1")
 		require.NoError(t, err)
 		require.NotNil(t, ip1)
 		prefix, err = ipam.PrefixFrom(ctx, prefix.Cidr)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(3), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		require.Equal(t, uint64(1), prefix.acquiredips())
 		ip2, err := ipam.AcquireSpecificIP(ctx, prefix.Cidr, "192.168.99.2")
 		require.NoError(t, err)
 		require.NotEqual(t, ip1, ip2)
 		prefix, err = ipam.PrefixFrom(ctx, prefix.Cidr)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(4), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		require.Equal(t, uint64(2), prefix.acquiredips())
 		require.Equal(t, "192.168.99.1", ip1.IP.String())
 		require.Equal(t, "192.168.99.2", ip2.IP.String())
 
@@ -386,34 +387,34 @@ func TestIpamer_AcquireSpecificIP(t *testing.T) {
 
 		prefix, err = ipam.ReleaseIP(ctx, ip1)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(3), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		require.Equal(t, uint64(1), prefix.acquiredips())
 
 		prefix, err = ipam.ReleaseIP(ctx, ip2)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(2), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		require.Equal(t, uint64(0), prefix.acquiredips())
 
 		// IPv6
 		prefix, err = ipam.NewPrefix(ctx, "2001:0db8:85a3::/120")
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
+		require.Equal(t, uint64(255), prefix.availableips())
 		// network is blocked
-		require.Equal(t, uint64(1), prefix.acquiredips())
+		require.Equal(t, uint64(0), prefix.acquiredips())
 		ip1, err = ipam.AcquireSpecificIP(ctx, prefix.Cidr, "2001:db8:85a3::1")
 		require.NoError(t, err)
 		require.NotNil(t, ip1)
 		prefix, err = ipam.PrefixFrom(ctx, prefix.Cidr)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(2), prefix.acquiredips())
+		require.Equal(t, uint64(255), prefix.availableips())
+		require.Equal(t, uint64(1), prefix.acquiredips())
 		ip2, err = ipam.AcquireSpecificIP(ctx, prefix.Cidr, "2001:0db8:85a3::2")
 		require.NoError(t, err)
 		require.NotEqual(t, ip1, ip2)
 		prefix, err = ipam.PrefixFrom(ctx, prefix.Cidr)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(3), prefix.acquiredips())
+		require.Equal(t, uint64(255), prefix.availableips())
+		require.Equal(t, uint64(2), prefix.acquiredips())
 		require.Equal(t, "2001:db8:85a3::1", ip1.IP.String())
 		require.Equal(t, "2001:db8:85a3::2", ip2.IP.String())
 
@@ -432,13 +433,13 @@ func TestIpamer_AcquireSpecificIP(t *testing.T) {
 
 		prefix, err = ipam.ReleaseIP(ctx, ip1)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(2), prefix.acquiredips())
+		require.Equal(t, uint64(255), prefix.availableips())
+		require.Equal(t, uint64(1), prefix.acquiredips())
 
 		prefix, err = ipam.ReleaseIP(ctx, ip2)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(1), prefix.acquiredips())
+		require.Equal(t, uint64(255), prefix.availableips())
+		require.Equal(t, uint64(0), prefix.acquiredips())
 	})
 }
 
@@ -448,35 +449,35 @@ func TestIpamer_AcquireIPCountsIPv4(t *testing.T) {
 	testWithBackends(t, func(t *testing.T, ipam *ipamer) {
 		prefix, err := ipam.NewPrefix(ctx, "192.168.0.0/24")
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		// network and broadcast are blocked
-		require.Equal(t, uint64(2), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		// network and broadcast are reserved
+		require.Equal(t, uint64(0), prefix.acquiredips())
 		ip1, err := ipam.AcquireIP(ctx, prefix.Cidr)
 		require.NoError(t, err)
 		require.NotNil(t, ip1)
 		prefix, err = ipam.PrefixFrom(ctx, prefix.Cidr)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(3), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		require.Equal(t, uint64(1), prefix.acquiredips())
 		ip2, err := ipam.AcquireIP(ctx, prefix.Cidr)
 		require.NoError(t, err)
 		require.NotEqual(t, ip1, ip2)
 		prefix, err = ipam.PrefixFrom(ctx, prefix.Cidr)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(4), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		require.Equal(t, uint64(2), prefix.acquiredips())
 		require.True(t, strings.HasPrefix(ip1.IP.String(), "192.168.0"))
 		require.True(t, strings.HasPrefix(ip2.IP.String(), "192.168.0"))
 
 		prefix, err = ipam.ReleaseIP(ctx, ip1)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(3), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		require.Equal(t, uint64(1), prefix.acquiredips())
 
 		prefix, err = ipam.ReleaseIP(ctx, ip2)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(2), prefix.acquiredips())
+		require.Equal(t, uint64(254), prefix.availableips())
+		require.Equal(t, uint64(0), prefix.acquiredips())
 	})
 }
 
@@ -486,35 +487,35 @@ func TestIpamer_AcquireIPCountsIPv6(t *testing.T) {
 	testWithBackends(t, func(t *testing.T, ipam *ipamer) {
 		prefix, err := ipam.NewPrefix(ctx, "2001:0db8:85a3::/120")
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
+		require.Equal(t, uint64(255), prefix.availableips())
 		// network is blocked
-		require.Equal(t, uint64(1), prefix.acquiredips())
+		require.Equal(t, uint64(0), prefix.acquiredips())
 		ip1, err := ipam.AcquireIP(ctx, prefix.Cidr)
 		require.NoError(t, err)
 		require.NotNil(t, ip1)
 		prefix, err = ipam.PrefixFrom(ctx, prefix.Cidr)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(2), prefix.acquiredips())
+		require.Equal(t, uint64(255), prefix.availableips())
+		require.Equal(t, uint64(1), prefix.acquiredips())
 		ip2, err := ipam.AcquireIP(ctx, prefix.Cidr)
 		require.NoError(t, err)
 		require.NotEqual(t, ip1, ip2)
 		prefix, err = ipam.PrefixFrom(ctx, prefix.Cidr)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(3), prefix.acquiredips())
+		require.Equal(t, uint64(255), prefix.availableips())
+		require.Equal(t, uint64(2), prefix.acquiredips())
 		require.True(t, strings.HasPrefix(ip1.IP.String(), "2001:db8:85a3::"))
 		require.True(t, strings.HasPrefix(ip2.IP.String(), "2001:db8:85a3::"))
 
 		prefix, err = ipam.ReleaseIP(ctx, ip1)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(2), prefix.acquiredips())
+		require.Equal(t, uint64(255), prefix.availableips())
+		require.Equal(t, uint64(1), prefix.acquiredips())
 
 		prefix, err = ipam.ReleaseIP(ctx, ip2)
 		require.NoError(t, err)
-		require.Equal(t, uint64(256), prefix.availableips())
-		require.Equal(t, uint64(1), prefix.acquiredips())
+		require.Equal(t, uint64(255), prefix.availableips())
+		require.Equal(t, uint64(0), prefix.acquiredips())
 	})
 }
 
@@ -606,7 +607,7 @@ func TestIpamer_AcquireChildPrefixCounts(t *testing.T) {
 		require.Equal(t, uint64(0), prefix.Usage().AcquiredPrefixes)
 
 		usage := prefix.Usage()
-		require.Equal(t, "ip:2/4096", usage.String())
+		require.Equal(t, "ip:0/4094", usage.String())
 
 		allPrefixes, err = ipam.storage.ReadAllPrefixes(ctx, defaultNamespace)
 		require.NoError(t, err)
@@ -623,7 +624,7 @@ func TestIpamer_AcquireChildPrefixCounts(t *testing.T) {
 		require.Equal(t, uint64(1), prefix.Usage().AcquiredPrefixes)
 
 		usage = prefix.Usage()
-		require.Equal(t, "ip:2/4096 prefixes alloc:1 avail:768", usage.String())
+		require.Equal(t, "ip:0/4094 prefixes alloc:1 avail:768", usage.String())
 
 		allPrefixes, err = ipam.storage.ReadAllPrefixes(ctx, defaultNamespace)
 		require.NoError(t, err)
@@ -1037,46 +1038,98 @@ func TestIpamer_AcquireChildPrefixNoDuplicatesUntilFullIPv4(t *testing.T) {
 func TestPrefix_Availableips(t *testing.T) {
 
 	tests := []struct {
-		name string
-		Cidr string
-		want uint64
+		name        string
+		Cidr        string
+		allocatable bool
+		want        uint64
 	}{
 		{
 			name: "large",
 			Cidr: "192.168.0.0/20",
-			want: 4096,
+			want: 4094,
 		},
 		{
 			name: "small",
 			Cidr: "192.168.0.0/24",
-			want: 256,
+			want: 254,
 		},
 		{
 			name: "smaller",
 			Cidr: "192.168.0.0/25",
-			want: 128,
+			want: 126,
 		},
 		{
-			name: "smaller",
+			name: "smallest",
 			Cidr: "192.168.0.0/30",
-			want: 4,
+			want: 2,
+		},
+		{
+			name: "point to point",
+			Cidr: "192.168.0.0/31",
+			want: 0,
+		},
+		{
+			name: "single address",
+			Cidr: "192.168.0.0/32",
+			want: 0,
 		},
 		{
 			name: "smaller IPv6",
 			Cidr: "2001:0db8:85a3::/126",
-			want: 4,
+			want: 3,
 		},
 		{
 			name: "large IPv6",
 			Cidr: "2001:0db8:85a3::/116",
-			want: 4096,
+			want: 4095,
+		},
+		{
+			name: "single address IPv6",
+			Cidr: "2001:0db8:85a3::/128",
+			want: 0,
+		},
+		{
+			name: "huge IPv6 is capped",
+			Cidr: "2001:0db8:85a3::/64",
+			want: math.MaxInt32,
+		},
+		{
+			name:        "small allocatable",
+			Cidr:        "192.168.0.0/24",
+			allocatable: true,
+			want:        256,
+		},
+		{
+			name:        "smallest allocatable",
+			Cidr:        "192.168.0.0/30",
+			allocatable: true,
+			want:        4,
+		},
+		{
+			name:        "point to point allocatable",
+			Cidr:        "192.168.0.0/31",
+			allocatable: true,
+			want:        2,
+		},
+		{
+			name:        "single address allocatable",
+			Cidr:        "192.168.0.0/32",
+			allocatable: true,
+			want:        1,
+		},
+		{
+			name:        "smaller IPv6 allocatable",
+			Cidr:        "2001:0db8:85a3::/126",
+			allocatable: true,
+			want:        4,
 		},
 	}
 	for _, tt := range tests {
 		test := tt
 		t.Run(tt.name, func(t *testing.T) {
 			p := &Prefix{
-				Cidr: test.Cidr,
+				Cidr:                           test.Cidr,
+				networkAndBroadcastAllocatable: test.allocatable,
 			}
 			if got := p.availableips(); got != test.want {
 				t.Errorf("Prefix.Availableips() = %v, want %v", got, test.want)
