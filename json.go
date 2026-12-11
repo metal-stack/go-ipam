@@ -14,6 +14,9 @@ type prefixJSON struct {
 	IsParent          bool            `json:"IsParent"`          // set to true if there are child prefixes
 	IPs               map[string]bool `json:"IPs"`               // The ips contained in this prefix
 	Version           int64           `json:"Version"`           // Version is used for optimistic locking
+
+	IPAllocations    map[string]string `json:"IPAllocations,omitempty"`    // allows checking who made an ip allocation
+	ChildAllocations map[string]string `json:"ChildAllocations,omitempty"` // allows checking who made a child allocation
 }
 
 func (p prefixJSON) toPrefix() Prefix {
@@ -25,10 +28,13 @@ func (p prefixJSON) toPrefix() Prefix {
 	return Prefix{
 		Cidr:                   p.Cidr,
 		ParentCidr:             p.ParentCidr,
+		AllocationUUID:         p.AllocationUUID,
 		availableChildPrefixes: p.AvailableChildPrefixes,
 		childPrefixLength:      p.ChildPrefixLength,
 		isParent:               p.IsParent,
 		ips:                    p.IPs,
+		ipAllocations:          p.IPAllocations,
+		childAllocations:       p.ChildAllocations,
 		version:                p.Version,
 	}
 }
@@ -37,11 +43,14 @@ func (p *Prefix) toPrefixJSON() prefixJSON {
 	return prefixJSON{
 		Cidr:                   p.Cidr,
 		ParentCidr:             p.ParentCidr,
+		AllocationUUID:         p.AllocationUUID,
 		AvailableChildPrefixes: p.availableChildPrefixes,
 		IsParent:               p.isParent,
 		// TODO remove this in the next release
 		ChildPrefixLength: p.childPrefixLength,
 		IPs:               p.ips,
+		IPAllocations:     p.ipAllocations,
+		ChildAllocations:  p.childAllocations,
 		Version:           p.version,
 	}
 }
