@@ -402,6 +402,13 @@ func (i *ipamer) acquireSpecificIPInternal(ctx context.Context, namespace, prefi
 		return nil, err
 	}
 
+	// a reserved address is never handed out, even if its entry is
+	// missing from the stored ips
+	reserved, err := prefix.reservedAddresses()
+	if err != nil {
+		return nil, err
+	}
+
 	var specificIPnet netip.Addr
 	if specificIP != "" {
 		specificIPnet, err = netip.ParseAddr(specificIP)
@@ -410,6 +417,9 @@ func (i *ipamer) acquireSpecificIPInternal(ctx context.Context, namespace, prefi
 		}
 		if !ipnet.Contains(specificIPnet) {
 			return nil, fmt.Errorf("given ip:%s is not in %s", specificIP, prefixCidr)
+		}
+		if slices.Contains(reserved, specificIPnet) {
+			return nil, fmt.Errorf("%w: given ip:%s is reserved in prefix:%s", ErrAlreadyAllocated, specificIPnet, prefix.Cidr)
 		}
 		_, ok := prefix.ips[specificIPnet.String()]
 		if ok {
@@ -420,6 +430,9 @@ func (i *ipamer) acquireSpecificIPInternal(ctx context.Context, namespace, prefi
 
 	iprange := netipx.RangeOfPrefix(ipnet)
 	for ip := iprange.From(); ipnet.Contains(ip); ip = ip.Next() {
+		if slices.Contains(reserved, ip) {
+			continue
+		}
 		ipstring := ip.String()
 		_, ok := prefix.ips[ipstring]
 		if ok {
@@ -503,6 +516,16 @@ func (i *ipamer) releaseIPFromPrefixInternal(ctx context.Context, namespace, pre
 	if prefix == nil {
 		return fmt.Errorf("%w: unable to find prefix for cidr:%s", ErrNotFound, prefixCidr)
 	}
+	// The reserved network and broadcast address are not allocations, so
+	// they cannot be released. Otherwise they could be handed out to a
+	// caller and become indistinguishable from the reservation.
+	reserved, err := prefix.reservedAddresses()
+	if err != nil {
+		return err
+	}
+	if addr, err := netip.ParseAddr(ip); err == nil && slices.Contains(reserved, addr) {
+		return fmt.Errorf("unable to release ip:%s because it is reserved in prefix:%s", ip, prefixCidr)
+	}
 	_, ok := prefix.ips[ip]
 	if !ok {
 		return fmt.Errorf("%w: unable to release ip:%s because it is not allocated in prefix:%s", ErrNotFound, ip, prefixCidr)
@@ -513,6 +536,46 @@ func (i *ipamer) releaseIPFromPrefixInternal(ctx context.Context, namespace, pre
 		return fmt.Errorf("unable to release ip %v:%w", ip, err)
 	}
 	return nil
+}
+
+func (i *ipamer) SetPrefixNetworkAndBroadcastAllocatable(ctx context.Context, prefixCidr string, allocatable bool) (*Prefix, error) {
+	namespace := namespaceFromContext(ctx)
+	var prefix *Prefix
+	err := retryOnOptimisticLock(func() error {
+		var err error
+		prefix, err = i.setPrefixNetworkAndBroadcastAllocatableInternal(ctx, namespace, prefixCidr, allocatable)
+		return err
+	})
+	return prefix, err
+}
+
+// setPrefixNetworkAndBroadcastAllocatableInternal makes the network and
+// (IPv4) broadcast address of a prefix allocatable or reserved.
+func (i *ipamer) setPrefixNetworkAndBroadcastAllocatableInternal(ctx context.Context, namespace, prefixCidr string, allocatable bool) (*Prefix, error) {
+	prefix, err := i.PrefixFrom(ctx, prefixCidr)
+	if err != nil {
+		return nil, fmt.Errorf("%w: unable to find prefix for cidr:%s error:%s", ErrNotFound, prefixCidr, err.Error())
+	}
+	if prefix == nil {
+		return nil, fmt.Errorf("%w: unable to find prefix for cidr:%s", ErrNotFound, prefixCidr)
+	}
+	var changed bool
+	if allocatable {
+		changed, err = prefix.unreserveAddresses()
+	} else {
+		changed, err = prefix.reserveAddresses()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return prefix, nil
+	}
+	updated, err := i.storage.UpdatePrefix(ctx, *prefix, namespace)
+	if err != nil {
+		return nil, fmt.Errorf("unable to persist prefix:%s error:%w", prefix.Cidr, err)
+	}
+	return &updated, nil
 }
 
 // PrefixesOverlapping will check if one ore more prefix of newPrefixes is overlapping
@@ -679,21 +742,77 @@ func (p *Prefix) NetworkAndBroadcastAllocatable() bool {
 // reservedAddresses returns the reserved addresses of this prefix: the
 // network address and, for IPv4, the broadcast address. A prefix which has
 // these allocatable has no reserved addresses.
+// A reserved address can neither be acquired nor released, independent of
+// the stored ips.
 func (p *Prefix) reservedAddresses() ([]netip.Addr, error) {
 	if p.networkAndBroadcastAllocatable {
 		return nil, nil
 	}
+	return p.boundaryAddresses()
+}
+
+// boundaryAddresses returns the addresses subject to reservation: the
+// network address and, for IPv4, the broadcast address.
+func (p *Prefix) boundaryAddresses() ([]netip.Addr, error) {
 	ipprefix, err := netip.ParsePrefix(p.Cidr)
 	if err != nil {
 		return nil, fmt.Errorf("unable to parse cidr:%s %w", p.Cidr, err)
 	}
 	iprange := netipx.RangeOfPrefix(ipprefix)
-	reserved := []netip.Addr{iprange.From()}
+	boundaries := []netip.Addr{iprange.From()}
 	// broadcast is ipv4 only, a /32 has a single address
 	if ipprefix.Addr().Is4() && iprange.To() != iprange.From() {
-		reserved = append(reserved, iprange.To())
+		boundaries = append(boundaries, iprange.To())
 	}
-	return reserved, nil
+	return boundaries, nil
+}
+
+// unreserveAddresses frees the reserved network and (IPv4) broadcast
+// address for allocation and reports whether the prefix was modified.
+// While the reservation is in place these addresses can neither be acquired
+// nor released, so the removed entries are the reservation and not an
+// address held by a user.
+func (p *Prefix) unreserveAddresses() (bool, error) {
+	if p.networkAndBroadcastAllocatable {
+		return false, nil
+	}
+	boundaries, err := p.boundaryAddresses()
+	if err != nil {
+		return false, err
+	}
+	for _, addr := range boundaries {
+		delete(p.ips, addr.String())
+	}
+	p.networkAndBroadcastAllocatable = true
+	return true, nil
+}
+
+// reserveAddresses establishes the reservation of the network and (IPv4)
+// broadcast address and reports whether the prefix was modified. It fails if
+// the addresses are allocatable and either of them is currently allocated.
+// On an already reserved prefix it restores reservation entries missing from
+// the stored ips, e.g. left behind by a version which allowed releasing them.
+func (p *Prefix) reserveAddresses() (bool, error) {
+	boundaries, err := p.boundaryAddresses()
+	if err != nil {
+		return false, err
+	}
+	if p.networkAndBroadcastAllocatable {
+		for _, addr := range boundaries {
+			if _, ok := p.ips[addr.String()]; ok {
+				return false, fmt.Errorf("%w: cannot reserve %s in prefix %s, it is allocated", ErrAlreadyAllocated, addr, p.Cidr)
+			}
+		}
+	}
+	changed := p.networkAndBroadcastAllocatable
+	for _, addr := range boundaries {
+		if _, ok := p.ips[addr.String()]; !ok {
+			p.ips[addr.String()] = true
+			changed = true
+		}
+	}
+	p.networkAndBroadcastAllocatable = false
+	return changed, nil
 }
 
 // hasIPs will return true if there are allocated IPs
@@ -736,7 +855,7 @@ func (p *Prefix) acquiredips() uint64 {
 
 // reservedips returns the number of reserved addresses in this Prefix: the
 // network and (IPv4) broadcast address, unless the prefix has them
-// allocatable.
+// allocatable. They are reserved whether or not the stored ips contain them.
 func (p *Prefix) reservedips() uint64 {
 	reserved, err := p.reservedAddresses()
 	if err != nil {

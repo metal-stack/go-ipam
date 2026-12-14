@@ -115,6 +115,25 @@ func (i *IPAMService) ListPrefixes(ctx context.Context, req *v1.ListPrefixesRequ
 	}, nil
 }
 
+func (i *IPAMService) SetPrefixNetworkAndBroadcastAllocatable(ctx context.Context, req *v1.SetPrefixNetworkAndBroadcastAllocatableRequest) (*v1.SetPrefixNetworkAndBroadcastAllocatableResponse, error) {
+	if req.GetNamespace() != "" {
+		ctx = goipam.NewContextWithNamespace(ctx, req.GetNamespace())
+	}
+	resp, err := i.ipamer.SetPrefixNetworkAndBroadcastAllocatable(ctx, req.GetCidr(), req.GetNetworkAndBroadcastAllocatable())
+	if err != nil {
+		if errors.Is(err, goipam.ErrNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
+		if errors.Is(err, goipam.ErrAlreadyAllocated) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, err)
+		}
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return &v1.SetPrefixNetworkAndBroadcastAllocatableResponse{
+		Prefix: toV1Prefix(resp),
+	}, nil
+}
+
 func (i *IPAMService) AcquireChildPrefix(ctx context.Context, req *v1.AcquireChildPrefixRequest) (*v1.AcquireChildPrefixResponse, error) {
 	if req.GetNamespace() != "" {
 		ctx = goipam.NewContextWithNamespace(ctx, req.GetNamespace())
