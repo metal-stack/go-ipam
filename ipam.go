@@ -2,6 +2,7 @@ package ipam
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"sync"
 	"uuid"
@@ -95,7 +96,8 @@ func NewWithStorage(storage Storage) Ipamer {
 type Option func(*allocationOptions)
 
 type allocationOptions struct {
-	allocationUUID string
+	allocationUUID string // canonical string form of the allocation uuid
+	allocationID   string // compact form of the allocation uuid, as stored in the prefix
 }
 
 // WithAllocationUUID attaches an id to the allocation. Acquiring again with the
@@ -118,8 +120,29 @@ func applyOptions(opts []Option) (allocationOptions, error) {
 			return o, fmt.Errorf("invalid allocation uuid %q: %w", o.allocationUUID, err)
 		}
 		o.allocationUUID = u.String()
+		o.allocationID = allocationIDFromUUID(u)
 	}
 	return o, nil
+}
+
+// allocationIDFromUUID returns the compact form of u which is stored as value of
+// the acquired ips and child prefixes of a prefix: the 16 bytes of the uuid
+// encoded as unpadded base64url, 22 characters instead of the 36 of the canonical form.
+func allocationIDFromUUID(u uuid.UUID) string {
+	return base64.RawURLEncoding.EncodeToString(u[:])
+}
+
+// allocationUUIDFromID returns the canonical uuid string of a stored allocation id,
+// empty if the allocation was made without an id.
+func allocationUUIDFromID(id string) string {
+	var u uuid.UUID
+	if base64.RawURLEncoding.DecodedLen(len(id)) != len(u) {
+		return ""
+	}
+	if n, err := base64.RawURLEncoding.Decode(u[:], []byte(id)); err != nil || n != len(u) {
+		return ""
+	}
+	return u.String()
 }
 
 func NewContextWithNamespace(ctx context.Context, namespace string) context.Context {

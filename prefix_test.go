@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -154,7 +155,7 @@ func TestIpamer_AcquireIP(t *testing.T) {
 			}
 			t.Logf("Prefix:%#v", p)
 			for _, ipString := range test.fields.existingips {
-				p.ips[ipString] = true
+				p.ips[ipString] = ""
 			}
 
 			var updatedPrefix Prefix
@@ -1477,23 +1478,23 @@ func TestGetHostAddressesIPv6(t *testing.T) {
 func TestPrefixDeepCopy(t *testing.T) {
 
 	p1 := &Prefix{
-		Cidr:                   "4.1.1.0/24",
-		ParentCidr:             "4.1.0.0/16",
-		availableChildPrefixes: map[string]bool{},
-		isParent:               true,
-		ips:                    map[string]bool{},
-		version:                2,
+		Cidr:          "4.1.1.0/24",
+		ParentCidr:    "4.1.0.0/16",
+		childPrefixes: map[string]string{},
+		isParent:      true,
+		ips:           map[string]string{},
+		version:       2,
 	}
 
-	p1.availableChildPrefixes["4.1.2.0/24"] = true
-	p1.ips["4.1.1.1"] = true
-	p1.ips["4.1.1.2"] = true
+	p1.childPrefixes["4.1.2.0/24"] = ""
+	p1.ips["4.1.1.1"] = ""
+	p1.ips["4.1.1.2"] = "ZXhhbXBsZS1hbGxvYy1pZA"
 
 	p2 := p1.deepCopy()
 
 	require.Equal(t, p1, p2)
 	require.Equal(t, p1, p2)
-	require.Equal(t, p1.availableChildPrefixes, p2.availableChildPrefixes)
+	require.Equal(t, p1.childPrefixes, p2.childPrefixes)
 	require.Equal(t, p1.ips, p2.ips)
 }
 
@@ -1516,28 +1517,28 @@ func TestGob(t *testing.T) {
 
 func TestPrefix_availablePrefixes(t *testing.T) {
 	tests := []struct {
-		name                   string
-		cidr                   string
-		availableChildPrefixes map[string]bool
-		want                   uint64
+		name          string
+		cidr          string
+		childPrefixes map[string]string
+		want          uint64
 	}{
 		{
-			name:                   "one child prefix",
-			cidr:                   "192.168.0.0/20",
-			availableChildPrefixes: map[string]bool{"192.168.0.0/22": false},
-			want:                   512 + 256,
+			name:          "one child prefix",
+			cidr:          "192.168.0.0/20",
+			childPrefixes: map[string]string{"192.168.0.0/22": ""},
+			want:          512 + 256,
 		},
 		{
-			name:                   "two child prefixes",
-			cidr:                   "192.168.0.0/16",
-			availableChildPrefixes: map[string]bool{"192.168.0.0/22": false, "192.168.0.0/26": false},
-			want:                   8192 + 4096 + 2048 + 1024 + 512 + 256,
+			name:          "two child prefixes",
+			cidr:          "192.168.0.0/16",
+			childPrefixes: map[string]string{"192.168.0.0/22": "", "192.168.0.0/26": ""},
+			want:          8192 + 4096 + 2048 + 1024 + 512 + 256,
 		},
 		{
-			name:                   "four child prefixes",
-			cidr:                   "192.168.0.0/16",
-			availableChildPrefixes: map[string]bool{"192.168.0.0/22": false, "192.168.0.0/26": false, "192.168.128.0/26": false, "192.168.196.0/26": false},
-			want:                   4096 + 3*2048 + 3*1024 + 3*512 + 3*256 + 2*128 + 2*64 + 2*32 + 2*16,
+			name:          "four child prefixes",
+			cidr:          "192.168.0.0/16",
+			childPrefixes: map[string]string{"192.168.0.0/22": "", "192.168.0.0/26": "", "192.168.128.0/26": "", "192.168.196.0/26": ""},
+			want:          4096 + 3*2048 + 3*1024 + 3*512 + 3*256 + 2*128 + 2*64 + 2*32 + 2*16,
 		},
 		{
 			name: "simple ipv6",
@@ -1545,18 +1546,18 @@ func TestPrefix_availablePrefixes(t *testing.T) {
 			want: 64,
 		},
 		{
-			name:                   "one child prefix ipv6",
-			cidr:                   "2001:0db8:85a3::/120",
-			availableChildPrefixes: map[string]bool{"2001:0db8:85a3::/122": false},
-			want:                   32 + 16,
+			name:          "one child prefix ipv6",
+			cidr:          "2001:0db8:85a3::/120",
+			childPrefixes: map[string]string{"2001:0db8:85a3::/122": ""},
+			want:          32 + 16,
 		},
 	}
 	for _, tt := range tests {
 		test := tt
 		t.Run(tt.name, func(t *testing.T) {
 			p := &Prefix{
-				Cidr:                   test.cidr,
-				availableChildPrefixes: test.availableChildPrefixes,
+				Cidr:          test.cidr,
+				childPrefixes: test.childPrefixes,
 			}
 			got, avpfxs := p.availablePrefixes()
 			for _, pfx := range avpfxs {
@@ -1885,9 +1886,9 @@ func TestAvailablePrefixes(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			prefix := &Prefix{
-				Cidr:                   tc.cidr,
-				isParent:               false,
-				availableChildPrefixes: make(map[string]bool),
+				Cidr:          tc.cidr,
+				isParent:      false,
+				childPrefixes: make(map[string]string),
 			}
 
 			totalAvailable, availablePrefixes := prefix.availablePrefixes()
@@ -2105,12 +2106,10 @@ func TestAllocationUUID_Concurrent(t *testing.T) {
 
 func TestAllocationUUID_GobAndJSON(t *testing.T) {
 	p := Prefix{
-		Cidr:                   "10.0.0.0/24",
-		AllocationUUID:         "p",
-		availableChildPrefixes: map[string]bool{},
-		ips:                    map[string]bool{"10.0.0.1": true},
-		ipAllocations:          map[string]string{"i": "10.0.0.1"},
-		childAllocations:       map[string]string{"c": "10.0.0.0/28"},
+		Cidr:           "10.0.0.0/24",
+		AllocationUUID: uuidP,
+		childPrefixes:  map[string]string{"10.0.0.0/28": allocationIDFromUUID(uuid.MustParse(uuidC)), "10.0.0.16/28": ""},
+		ips:            map[string]string{"10.0.0.1": allocationIDFromUUID(uuid.MustParse(uuidA)), "10.0.0.2": ""},
 	}
 
 	b, err := p.GobEncode()
@@ -2191,4 +2190,15 @@ func TestAllocationUUID_ReleasePrefix(t *testing.T) {
 		_, err = ipam.DeletePrefix(ctx, "10.0.0.0/16", WithAllocationUUID(uuidP))
 		require.ErrorIs(t, err, ErrNotFound)
 	})
+}
+
+func TestAllocationID(t *testing.T) {
+	u := uuid.MustParse(uuidA)
+	id := allocationIDFromUUID(u)
+	assert.Len(t, id, 22)
+	assert.Equal(t, uuidA, allocationUUIDFromID(id))
+
+	assert.Empty(t, allocationUUIDFromID(""))
+	assert.Empty(t, allocationUUIDFromID("not-an-allocation-id"))
+	assert.Empty(t, allocationUUIDFromID(strings.Repeat("A", 100)))
 }

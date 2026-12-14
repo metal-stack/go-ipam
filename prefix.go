@@ -6,7 +6,6 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math"
 	"net/netip"
@@ -18,18 +17,19 @@ import (
 
 // Prefix is a expression of a ip with length and forms a classless network.
 type Prefix struct {
-	Cidr                   string          `json:"Cidr"`                     // The Cidr of this prefix
-	ParentCidr             string          `json:"ParentCidr"`               // if this prefix is a child this is a pointer back
-	AllocationUUID         string          `json:"AllocationUUID,omitempty"` // a uuid to whom this prefix belongs
-	isParent               bool            // if this Prefix has child prefixes, this is set to true
-	availableChildPrefixes map[string]bool // available child prefixes of this prefix
+	Cidr           string `json:"Cidr"`                     // The Cidr of this prefix
+	ParentCidr     string `json:"ParentCidr"`               // if this prefix is a child this is a pointer back
+	AllocationUUID string `json:"AllocationUUID,omitempty"` // a uuid to whom this prefix belongs
+	isParent       bool   // if this Prefix has child prefixes, this is set to true
+	// childPrefixes contains the acquired child prefixes of this prefix,
+	// mapped to the allocation id of the acquisition (empty if acquired without one).
+	childPrefixes map[string]string
 	// TODO remove this in the next release
-	childPrefixLength int             // the length of the child prefixes
-	ips               map[string]bool // The ips contained in this prefix
-	version           int64           // version is used for optimistic locking
-
-	ipAllocations    map[string]string // allocation uuid -> ip
-	childAllocations map[string]string // allocation uuid -> child cidr
+	childPrefixLength int // the length of the child prefixes
+	// ips contains the acquired ips of this prefix,
+	// mapped to the allocation id of the acquisition (empty if acquired without one).
+	ips     map[string]string
+	version int64 // version is used for optimistic locking
 }
 
 type Prefixes []Prefix
@@ -37,107 +37,127 @@ type Prefixes []Prefix
 // deepCopy to a new Prefix
 func (p *Prefix) deepCopy() *Prefix {
 	return &Prefix{
-		Cidr:                   p.Cidr,
-		ParentCidr:             p.ParentCidr,
-		AllocationUUID:         p.AllocationUUID,
-		isParent:               p.isParent,
-		childPrefixLength:      p.childPrefixLength,
-		availableChildPrefixes: copyMap(p.availableChildPrefixes),
-		ips:                    copyMap(p.ips),
-		ipAllocations:          maps.Clone(p.ipAllocations),
-		childAllocations:       maps.Clone(p.childAllocations),
-		version:                p.version,
+		Cidr:              p.Cidr,
+		ParentCidr:        p.ParentCidr,
+		AllocationUUID:    p.AllocationUUID,
+		isParent:          p.isParent,
+		childPrefixLength: p.childPrefixLength,
+		childPrefixes:     copyMap(p.childPrefixes),
+		ips:               copyMap(p.ips),
+		version:           p.version,
 	}
 }
+
+// gobFormatVersion is written first by GobEncode, it allows GobDecode to detect
+// the legacy format which started with the map[string]bool of available child prefixes.
+const gobFormatVersion = 2
 
 // GobEncode implements GobEncode for Prefix
 func (p *Prefix) GobEncode() ([]byte, error) {
 	w := new(bytes.Buffer)
 	encoder := gob.NewEncoder(w)
-	if err := encoder.Encode(p.availableChildPrefixes); err != nil {
-		return nil, err
-	}
-	if err := encoder.Encode(p.childPrefixLength); err != nil {
-		return nil, err
-	}
-	if err := encoder.Encode(p.isParent); err != nil {
-		return nil, err
-	}
-	if err := encoder.Encode(p.ips); err != nil {
-		return nil, err
-	}
-	if err := encoder.Encode(p.version); err != nil {
-		return nil, err
-	}
-	if err := encoder.Encode(p.Cidr); err != nil {
-		return nil, err
-	}
-	if err := encoder.Encode(p.ParentCidr); err != nil {
-		return nil, err
-	}
-	if err := encoder.Encode(p.AllocationUUID); err != nil {
-		return nil, err
-	}
-	if err := encoder.Encode(p.ipAllocations); err != nil {
-		return nil, err
-	}
-	if err := encoder.Encode(p.childAllocations); err != nil {
-		return nil, err
+	for _, v := range []any{
+		gobFormatVersion,
+		p.childPrefixes,
+		p.childPrefixLength,
+		p.isParent,
+		p.ips,
+		p.version,
+		p.Cidr,
+		p.ParentCidr,
+		p.AllocationUUID,
+	} {
+		if err := encoder.Encode(v); err != nil {
+			return nil, err
+		}
 	}
 	return w.Bytes(), nil
 }
 
 // GobDecode implements GobDecode for Prefix
 func (p *Prefix) GobDecode(buf []byte) error {
-	r := bytes.NewBuffer(buf)
-	decoder := gob.NewDecoder(r)
-	if err := decoder.Decode(&p.availableChildPrefixes); err != nil {
-		return err
+	decoder := gob.NewDecoder(bytes.NewReader(buf))
+	var formatVersion int
+	if err := decoder.Decode(&formatVersion); err != nil {
+		return p.gobDecodeLegacy(buf)
 	}
-	if err := decoder.Decode(&p.childPrefixLength); err != nil {
-		return err
+	if formatVersion != gobFormatVersion {
+		return fmt.Errorf("unsupported gob format version:%d", formatVersion)
 	}
-	if err := decoder.Decode(&p.isParent); err != nil {
-		return err
-	}
-	if err := decoder.Decode(&p.ips); err != nil {
-		return err
-	}
-	if err := decoder.Decode(&p.version); err != nil {
-		return err
-	}
-	if err := decoder.Decode(&p.Cidr); err != nil {
-		return err
-	}
-	if err := decoder.Decode(&p.ParentCidr); err != nil {
-		return err
-	}
-	// older versions did not encode allocations
-	if err := decoder.Decode(&p.AllocationUUID); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil
+	for _, v := range []any{
+		&p.childPrefixes,
+		&p.childPrefixLength,
+		&p.isParent,
+		&p.ips,
+		&p.version,
+		&p.Cidr,
+		&p.ParentCidr,
+		&p.AllocationUUID,
+	} {
+		if err := decoder.Decode(v); err != nil {
+			return err
 		}
-		return err
 	}
-	if err := decoder.Decode(&p.ipAllocations); err != nil {
-		return err
-	}
-	if err := decoder.Decode(&p.childAllocations); err != nil {
-		return err
-	}
-	if len(p.ipAllocations) == 0 {
-		p.ipAllocations = nil
-	}
-	if len(p.childAllocations) == 0 {
-		p.childAllocations = nil
-	}
+	// gob does not transmit empty maps
+	p.childPrefixes = copyMap(p.childPrefixes)
+	p.ips = copyMap(p.ips)
 	return nil
 }
 
-func copyMap(m map[string]bool) map[string]bool {
-	cm := make(map[string]bool, len(m))
+// gobDecodeLegacy decodes the format where ips and child prefixes were stored as bool flags.
+func (p *Prefix) gobDecodeLegacy(buf []byte) error {
+	decoder := gob.NewDecoder(bytes.NewReader(buf))
+	var (
+		availableChildPrefixes map[string]bool
+		ips                    map[string]bool
+	)
+	for _, v := range []any{
+		&availableChildPrefixes,
+		&p.childPrefixLength,
+		&p.isParent,
+		&ips,
+		&p.version,
+		&p.Cidr,
+		&p.ParentCidr,
+	} {
+		if err := decoder.Decode(v); err != nil {
+			return err
+		}
+	}
+	p.childPrefixes = migrateLegacyFlags(availableChildPrefixes, false)
+	p.ips = migrateLegacyFlags(ips, true)
+	return nil
+}
+
+// migrateLegacyFlags converts the bool flags of the legacy format to allocation ids.
+// Entries flagged as allocated are kept with an empty allocation id, all others are dropped.
+func migrateLegacyFlags(flags map[string]bool, allocated bool) map[string]string {
+	m := make(map[string]string, len(flags))
+	for k, v := range flags {
+		if v == allocated {
+			m[k] = ""
+		}
+	}
+	return m
+}
+
+func copyMap(m map[string]string) map[string]string {
+	cm := make(map[string]string, len(m))
 	maps.Copy(cm, m)
 	return cm
+}
+
+// allocatedBy returns the key of m which was acquired with the given allocation id.
+func allocatedBy(m map[string]string, allocationID string) (string, bool) {
+	if allocationID == "" {
+		return "", false
+	}
+	for k, id := range m {
+		if id == allocationID {
+			return k, true
+		}
+	}
+	return "", false
 }
 
 // Usage of ips and child Prefixes of a Prefix
@@ -270,7 +290,7 @@ func (i *ipamer) acquireChildPrefixInternal(ctx context.Context, namespace, pare
 		}
 		length = childprefix.Bits()
 	}
-	if cidr, ok := parent.childAllocations[o.allocationUUID]; ok {
+	if cidr, ok := allocatedBy(parent.childPrefixes, o.allocationID); ok {
 		existing := netip.MustParsePrefix(cidr)
 		if existing.Bits() != length || (specificChildRequest && childprefix.Masked() != existing) {
 			return nil, fmt.Errorf("%w: allocation uuid %s already holds prefix %s", ErrAllocationUUIDMismatch, o.allocationUUID, cidr)
@@ -291,10 +311,7 @@ func (i *ipamer) acquireChildPrefixInternal(ctx context.Context, namespace, pare
 
 	var ipsetBuilder netipx.IPSetBuilder
 	ipsetBuilder.AddPrefix(ipprefix)
-	for cp, available := range parent.availableChildPrefixes {
-		if available {
-			continue
-		}
+	for cp := range parent.childPrefixes {
 		cpipprefix, err := netip.ParsePrefix(cp)
 		if err != nil {
 			return nil, err
@@ -346,14 +363,8 @@ func (i *ipamer) acquireChildPrefixInternal(ctx context.Context, namespace, pare
 		ParentCidr: parentCidr,
 	}
 
-	parent.availableChildPrefixes[child.Cidr] = false
+	parent.childPrefixes[child.Cidr] = o.allocationID
 	parent.isParent = true
-	if o.allocationUUID != "" {
-		if parent.childAllocations == nil {
-			parent.childAllocations = make(map[string]string)
-		}
-		parent.childAllocations[o.allocationUUID] = child.Cidr
-	}
 
 	_, err = i.storage.UpdatePrefix(ctx, *parent, namespace)
 	if err != nil {
@@ -392,12 +403,12 @@ func (i *ipamer) releaseChildPrefixInternal(ctx context.Context, namespace strin
 	if parent == nil || !parent.isParent {
 		return fmt.Errorf("prefix:%q is no child prefix", child.Cidr)
 	}
-	holder, held := holderOf(parent.childAllocations, child.Cidr)
-	if o.allocationUUID != "" && holder != o.allocationUUID {
-		if available, ok := parent.availableChildPrefixes[child.Cidr]; !ok || available {
+	holder, acquired := parent.childPrefixes[child.Cidr]
+	if o.allocationID != "" && holder != o.allocationID {
+		if !acquired {
 			return fmt.Errorf("%w: prefix %s is not allocated in %s", ErrNotFound, child.Cidr, parent.Cidr)
 		}
-		if held {
+		if holder != "" {
 			return fmt.Errorf("%w: prefix %s is not held by allocation uuid %s", ErrAllocationUUIDMismatch, child.Cidr, o.allocationUUID)
 		}
 	}
@@ -405,8 +416,7 @@ func (i *ipamer) releaseChildPrefixInternal(ctx context.Context, namespace strin
 		return fmt.Errorf("prefix %s has ips, deletion not possible", child.Cidr)
 	}
 
-	parent.availableChildPrefixes[child.Cidr] = true
-	delete(parent.childAllocations, holder)
+	delete(parent.childPrefixes, child.Cidr)
 	_, err = i.storage.UpdatePrefix(ctx, *parent, namespace)
 	if err != nil {
 		return fmt.Errorf("unable to update parent:%q to release child prefix:%q :%w", child.ParentCidr, child.Cidr, err)
@@ -467,7 +477,7 @@ func (i *ipamer) acquireSpecificIPInternal(ctx context.Context, namespace, prefi
 	if err != nil {
 		return nil, err
 	}
-	if ip, ok := prefix.ipAllocations[o.allocationUUID]; ok {
+	if ip, ok := allocatedBy(prefix.ips, o.allocationID); ok {
 		existing := netip.MustParseAddr(ip)
 		if specificIP != "" {
 			if requested, err := netip.ParseAddr(specificIP); err != nil || requested != existing {
@@ -512,13 +522,7 @@ func (i *ipamer) acquireAndStore(ctx context.Context, namespace string, prefix *
 		ParentPrefix:   prefix.Cidr,
 		AllocationUUID: o.allocationUUID,
 	}
-	prefix.ips[ip.String()] = true
-	if o.allocationUUID != "" {
-		if prefix.ipAllocations == nil {
-			prefix.ipAllocations = make(map[string]string)
-		}
-		prefix.ipAllocations[o.allocationUUID] = ip.String()
-	}
+	prefix.ips[ip.String()] = o.allocationID
 	_, err := i.storage.UpdatePrefix(ctx, *prefix, namespace)
 	if err != nil {
 		return nil, fmt.Errorf("unable to persist acquired ip:%v error:%w", prefix, err)
@@ -544,16 +548,8 @@ func (i *ipamer) ListIPs(ctx context.Context, prefixCidr string) ([]*IP, error) 
 	network := iprange.From()
 	broadcast := iprange.To()
 
-	uuids := make(map[string]string, len(prefix.ipAllocations))
-	for uuid, ip := range prefix.ipAllocations {
-		uuids[ip] = uuid
-	}
-
 	var ips []*IP
-	for ip, ok := range prefix.ips {
-		if !ok {
-			continue
-		}
+	for ip, allocationID := range prefix.ips {
 		nip, err := netip.ParseAddr(ip)
 		if err != nil {
 			return nil, err
@@ -564,7 +560,7 @@ func (i *ipamer) ListIPs(ctx context.Context, prefixCidr string) ([]*IP, error) 
 		ips = append(ips, &IP{
 			IP:             nip,
 			ParentPrefix:   prefixCidr,
-			AllocationUUID: uuids[ip],
+			AllocationUUID: allocationUUIDFromID(allocationID),
 		})
 	}
 	return ips, nil
@@ -598,16 +594,14 @@ func (i *ipamer) releaseIPFromPrefixInternal(ctx context.Context, namespace, pre
 	if prefix == nil {
 		return fmt.Errorf("%w: unable to find prefix for cidr:%s", ErrNotFound, prefixCidr)
 	}
-	_, ok := prefix.ips[ip]
+	holder, ok := prefix.ips[ip]
 	if !ok {
 		return fmt.Errorf("%w: unable to release ip:%s because it is not allocated in prefix:%s", ErrNotFound, ip, prefixCidr)
 	}
-	holder, held := holderOf(prefix.ipAllocations, ip)
-	if o.allocationUUID != "" && held && holder != o.allocationUUID {
+	if o.allocationID != "" && holder != "" && holder != o.allocationID {
 		return fmt.Errorf("%w: ip %s is not held by allocation uuid %s", ErrAllocationUUIDMismatch, ip, o.allocationUUID)
 	}
 	delete(prefix.ips, ip)
-	delete(prefix.ipAllocations, holder)
 	_, err = i.storage.UpdatePrefix(ctx, *prefix, namespace)
 	if err != nil {
 		return fmt.Errorf("unable to release ip %v:%w", ip, err)
@@ -651,20 +645,20 @@ func (i *ipamer) newPrefix(cidr, parentCidr string) (*Prefix, error) {
 	}
 
 	p := &Prefix{
-		Cidr:                   ipnet.Masked().String(),
-		ParentCidr:             parentCidr,
-		ips:                    make(map[string]bool),
-		availableChildPrefixes: make(map[string]bool),
-		isParent:               false,
+		Cidr:          ipnet.Masked().String(),
+		ParentCidr:    parentCidr,
+		ips:           make(map[string]string),
+		childPrefixes: make(map[string]string),
+		isParent:      false,
 	}
 
 	// TODO: this should not be done for /31 ipv4 prefixes and /127 ipv6 prefixes
 	// First ip in the prefix and broadcast is blocked.
 	iprange := netipx.RangeOfPrefix(ipnet)
-	p.ips[iprange.From().String()] = true
+	p.ips[iprange.From().String()] = ""
 	if ipnet.Addr().Is4() {
 		// broadcast is ipv4 only
-		p.ips[iprange.To().String()] = true
+		p.ips[iprange.To().String()] = ""
 	}
 
 	return p, nil
@@ -805,10 +799,7 @@ func (p *Prefix) availablePrefixes() (uint64, []string) {
 	}
 	var ipsetBuilder netipx.IPSetBuilder
 	ipsetBuilder.AddPrefix(prefix)
-	for cp, available := range p.availableChildPrefixes {
-		if available {
-			continue
-		}
+	for cp := range p.childPrefixes {
 		ipprefix, err := netip.ParsePrefix(cp)
 		if err != nil {
 			continue
@@ -844,13 +835,7 @@ func (p *Prefix) availablePrefixes() (uint64, []string) {
 
 // acquiredPrefixes return the amount of acquired prefixes of this prefix if this is a parent prefix
 func (p *Prefix) acquiredPrefixes() uint64 {
-	var count uint64
-	for _, available := range p.availableChildPrefixes {
-		if !available {
-			count++
-		}
-	}
-	return count
+	return uint64(len(p.childPrefixes))
 }
 
 // Usage report Prefix usage.
@@ -878,16 +863,6 @@ func retryOnOptimisticLock(retryableFunc retry.RetryableFunc) error {
 		retry.Attempts(10),
 		retry.DelayType(retry.CombineDelay(retry.BackOffDelay, retry.RandomDelay)),
 		retry.LastErrorOnly(true))
-}
-
-// holderOf returns the allocation uuid holding allocated, false for allocations made without uuid.
-func holderOf(allocations map[string]string, allocated string) (string, bool) {
-	for uuid, a := range allocations {
-		if a == allocated {
-			return uuid, true
-		}
-	}
-	return "", false
 }
 
 func namespaceFromContext(ctx context.Context) string {
