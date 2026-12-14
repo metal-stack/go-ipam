@@ -6,9 +6,11 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/avast/retry-go/v4"
@@ -25,6 +27,23 @@ type Prefix struct {
 	childPrefixLength int             // the length of the child prefixes
 	ips               map[string]bool // The ips contained in this prefix
 	version           int64           // version is used for optimistic locking
+	// networkAndBroadcastAllocatable is true if the network and the (IPv4)
+	// broadcast address of this prefix are allocatable like any other address,
+	// e.g. for prefixes used as routed pools without L2 semantics.
+	// The default false keeps the previous behavior: both are reserved.
+	networkAndBroadcastAllocatable bool
+}
+
+// PrefixOption modifies a Prefix at creation.
+type PrefixOption func(*Prefix)
+
+// WithNetworkAndBroadcastAllocatable makes the network and the (IPv4)
+// broadcast address of the new prefix allocatable like any other address.
+// Useful for prefixes used as routed pools where no L2 semantics apply.
+func WithNetworkAndBroadcastAllocatable() PrefixOption {
+	return func(p *Prefix) {
+		p.networkAndBroadcastAllocatable = true
+	}
 }
 
 type Prefixes []Prefix
@@ -32,13 +51,14 @@ type Prefixes []Prefix
 // deepCopy to a new Prefix
 func (p *Prefix) deepCopy() *Prefix {
 	return &Prefix{
-		Cidr:                   p.Cidr,
-		ParentCidr:             p.ParentCidr,
-		isParent:               p.isParent,
-		childPrefixLength:      p.childPrefixLength,
-		availableChildPrefixes: copyMap(p.availableChildPrefixes),
-		ips:                    copyMap(p.ips),
-		version:                p.version,
+		Cidr:                           p.Cidr,
+		ParentCidr:                     p.ParentCidr,
+		isParent:                       p.isParent,
+		childPrefixLength:              p.childPrefixLength,
+		availableChildPrefixes:         copyMap(p.availableChildPrefixes),
+		ips:                            copyMap(p.ips),
+		version:                        p.version,
+		networkAndBroadcastAllocatable: p.networkAndBroadcastAllocatable,
 	}
 }
 
@@ -67,6 +87,9 @@ func (p *Prefix) GobEncode() ([]byte, error) {
 	if err := encoder.Encode(p.ParentCidr); err != nil {
 		return nil, err
 	}
+	if err := encoder.Encode(p.networkAndBroadcastAllocatable); err != nil {
+		return nil, err
+	}
 	return w.Bytes(), nil
 }
 
@@ -92,7 +115,18 @@ func (p *Prefix) GobDecode(buf []byte) error {
 	if err := decoder.Decode(&p.Cidr); err != nil {
 		return err
 	}
-	return decoder.Decode(&p.ParentCidr)
+	if err := decoder.Decode(&p.ParentCidr); err != nil {
+		return err
+	}
+	// encodings from before this field existed end here
+	if err := decoder.Decode(&p.networkAndBroadcastAllocatable); err != nil {
+		if errors.Is(err, io.EOF) {
+			p.networkAndBroadcastAllocatable = false
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func copyMap(m map[string]bool) map[string]bool {
@@ -103,7 +137,9 @@ func copyMap(m map[string]bool) map[string]bool {
 
 // Usage of ips and child Prefixes of a Prefix
 type Usage struct {
-	// AvailableIPs the number of available IPs if this is not a parent prefix
+	// AvailableIPs the number of available IPs if this is not a parent prefix.
+	// The reserved network and (IPv4) broadcast address are not counted
+	// unless the prefix has them allocatable.
 	// No more than 2^31 available IPs are reported
 	AvailableIPs uint64
 	// AcquiredIPs the number of acquired IPs if this is not a parent prefix
@@ -117,7 +153,7 @@ type Usage struct {
 	AcquiredPrefixes uint64
 }
 
-func (i *ipamer) NewPrefix(ctx context.Context, cidr string) (*Prefix, error) {
+func (i *ipamer) NewPrefix(ctx context.Context, cidr string, opts ...PrefixOption) (*Prefix, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	namespace := namespaceFromContext(ctx)
@@ -125,7 +161,7 @@ func (i *ipamer) NewPrefix(ctx context.Context, cidr string) (*Prefix, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := i.newPrefix(cidr, "")
+	p, err := i.newPrefix(cidr, "", opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +340,7 @@ func (i *ipamer) releaseChildPrefixInternal(ctx context.Context, namespace strin
 	if parent == nil || !parent.isParent {
 		return fmt.Errorf("prefix:%q is no child prefix", child.Cidr)
 	}
-	if len(child.ips) > 2 {
+	if child.hasIPs() {
 		return fmt.Errorf("prefix %s has ips, deletion not possible", child.Cidr)
 	}
 
@@ -417,14 +453,11 @@ func (i *ipamer) ListIPs(ctx context.Context, prefixCidr string) ([]*IP, error) 
 	if err != nil {
 		return nil, err
 	}
-	ipnet, err := netip.ParsePrefix(prefix.Cidr)
+	// the reserved network and (IPv4) broadcast address are not allocations
+	reserved, err := prefix.reservedAddresses()
 	if err != nil {
-		return nil, fmt.Errorf("unable to parse cidr:%s %w", prefix.Cidr, err)
+		return nil, err
 	}
-	// network and, for ipv4, broadcast are reserved in newPrefix and must not be listed
-	iprange := netipx.RangeOfPrefix(ipnet)
-	network := iprange.From()
-	broadcast := iprange.To()
 
 	var ips []*IP
 	for ip, ok := range prefix.ips {
@@ -435,7 +468,7 @@ func (i *ipamer) ListIPs(ctx context.Context, prefixCidr string) ([]*IP, error) 
 		if err != nil {
 			return nil, err
 		}
-		if nip == network || (nip.Is4() && nip == broadcast) {
+		if slices.Contains(reserved, nip) {
 			continue
 		}
 		ips = append(ips, &IP{
@@ -504,7 +537,7 @@ func PrefixesOverlapping(existingPrefixes []string, newPrefixes []string) error 
 }
 
 // newPrefix create a new Prefix from a string notation.
-func (i *ipamer) newPrefix(cidr, parentCidr string) (*Prefix, error) {
+func (i *ipamer) newPrefix(cidr, parentCidr string, opts ...PrefixOption) (*Prefix, error) {
 	ipnet, err := netip.ParsePrefix(cidr)
 	if err != nil {
 		return nil, fmt.Errorf("unable to parse cidr:%s %w", cidr, err)
@@ -525,13 +558,19 @@ func (i *ipamer) newPrefix(cidr, parentCidr string) (*Prefix, error) {
 		isParent:               false,
 	}
 
+	for _, opt := range opts {
+		opt(p)
+	}
+
 	// TODO: this should not be done for /31 ipv4 prefixes and /127 ipv6 prefixes
-	// First ip in the prefix and broadcast is blocked.
-	iprange := netipx.RangeOfPrefix(ipnet)
-	p.ips[iprange.From().String()] = true
-	if ipnet.Addr().Is4() {
-		// broadcast is ipv4 only
-		p.ips[iprange.To().String()] = true
+	// First ip in the prefix and broadcast (ipv4 only) is blocked,
+	// unless the prefix has them allocatable.
+	reserved, err := p.reservedAddresses()
+	if err != nil {
+		return nil, err
+	}
+	for _, addr := range reserved {
+		p.ips[addr.String()] = true
 	}
 
 	return p, nil
@@ -631,22 +670,40 @@ func (p *Prefix) Network() (netip.Addr, error) {
 	return ipprefix.Addr(), nil
 }
 
-// hasIPs will return true if there are allocated IPs
-func (p *Prefix) hasIPs() bool {
-	ipprefix, err := netip.ParsePrefix(p.Cidr)
-	if err != nil {
-		return false
-	}
-	if ipprefix.Addr().Is4() && len(p.ips) > 2 {
-		return true
-	}
-	if ipprefix.Addr().Is6() && len(p.ips) > 1 {
-		return true
-	}
-	return false
+// NetworkAndBroadcastAllocatable returns true if the network and the (IPv4)
+// broadcast address of this prefix are allocatable like any other address.
+func (p *Prefix) NetworkAndBroadcastAllocatable() bool {
+	return p.networkAndBroadcastAllocatable
 }
 
-// availableips return the number of ips available in this Prefix
+// reservedAddresses returns the reserved addresses of this prefix: the
+// network address and, for IPv4, the broadcast address. A prefix which has
+// these allocatable has no reserved addresses.
+func (p *Prefix) reservedAddresses() ([]netip.Addr, error) {
+	if p.networkAndBroadcastAllocatable {
+		return nil, nil
+	}
+	ipprefix, err := netip.ParsePrefix(p.Cidr)
+	if err != nil {
+		return nil, fmt.Errorf("unable to parse cidr:%s %w", p.Cidr, err)
+	}
+	iprange := netipx.RangeOfPrefix(ipprefix)
+	reserved := []netip.Addr{iprange.From()}
+	// broadcast is ipv4 only, a /32 has a single address
+	if ipprefix.Addr().Is4() && iprange.To() != iprange.From() {
+		reserved = append(reserved, iprange.To())
+	}
+	return reserved, nil
+}
+
+// hasIPs will return true if there are allocated IPs
+func (p *Prefix) hasIPs() bool {
+	return p.acquiredips() > 0
+}
+
+// availableips return the number of ips available in this Prefix.
+// The reserved network and (IPv4) broadcast address are not counted
+// unless the prefix has them allocatable.
 func (p *Prefix) availableips() uint64 {
 	ipprefix, err := netip.ParsePrefix(p.Cidr)
 	if err != nil {
@@ -656,12 +713,36 @@ func (p *Prefix) availableips() uint64 {
 	if (ipprefix.Addr().BitLen() - ipprefix.Bits()) > 31 {
 		return math.MaxInt32
 	}
-	return 1 << (ipprefix.Addr().BitLen() - ipprefix.Bits())
+	return 1<<(ipprefix.Addr().BitLen()-ipprefix.Bits()) - p.reservedips()
 }
 
-// acquiredips return the number of ips acquired in this Prefix
+// acquiredips return the number of ips acquired in this Prefix.
+// Unless the prefix has them allocatable, the network and (IPv4) broadcast
+// address are reserved and do not count as acquired; they are excluded from
+// availableips instead.
 func (p *Prefix) acquiredips() uint64 {
-	return uint64(len(p.ips))
+	acquired := uint64(len(p.ips))
+	reserved, err := p.reservedAddresses()
+	if err != nil {
+		return acquired
+	}
+	for _, addr := range reserved {
+		if _, ok := p.ips[addr.String()]; ok {
+			acquired--
+		}
+	}
+	return acquired
+}
+
+// reservedips returns the number of reserved addresses in this Prefix: the
+// network and (IPv4) broadcast address, unless the prefix has them
+// allocatable.
+func (p *Prefix) reservedips() uint64 {
+	reserved, err := p.reservedAddresses()
+	if err != nil {
+		return 0
+	}
+	return uint64(len(reserved))
 }
 
 // availablePrefixes will return the amount of prefixes allocatable and the amount of smallest 2 bit prefixes

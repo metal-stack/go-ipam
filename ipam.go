@@ -14,8 +14,12 @@ const (
 // Ipamer can be used to do IPAM stuff.
 type Ipamer interface {
 	// NewPrefix creates a new Prefix from a string notation.
+	// By default the network and the (IPv4) broadcast address are reserved;
+	// pass WithNetworkAndBroadcastAllocatable to keep them allocatable.
+	// That setting is unknown to versions of go-ipam before it was introduced, which drop it whenever they
+	// write a prefix. Do not run such a version against the same storage, regardless of the storage used.
 	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
-	NewPrefix(ctx context.Context, cidr string) (*Prefix, error)
+	NewPrefix(ctx context.Context, cidr string, opts ...PrefixOption) (*Prefix, error)
 	// DeletePrefix delete a Prefix from a string notation.
 	// If the Prefix is not found an NotFoundError is returned.
 	// This operation is scoped to the root namespace unless a different namespace is provided in the context.
