@@ -22,11 +22,14 @@ const (
 )
 
 type Prefix struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Cidr          string                 `protobuf:"bytes,1,opt,name=cidr,proto3" json:"cidr,omitempty"`
-	ParentCidr    string                 `protobuf:"bytes,2,opt,name=parent_cidr,json=parentCidr,proto3" json:"parent_cidr,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Cidr       string                 `protobuf:"bytes,1,opt,name=cidr,proto3" json:"cidr,omitempty"`
+	ParentCidr string                 `protobuf:"bytes,2,opt,name=parent_cidr,json=parentCidr,proto3" json:"parent_cidr,omitempty"`
+	// network_and_broadcast_allocatable is true if the network and the (IPv4)
+	// broadcast address of this prefix are allocatable like any other address
+	NetworkAndBroadcastAllocatable bool `protobuf:"varint,3,opt,name=network_and_broadcast_allocatable,json=networkAndBroadcastAllocatable,proto3" json:"network_and_broadcast_allocatable,omitempty"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *Prefix) Reset() {
@@ -71,6 +74,13 @@ func (x *Prefix) GetParentCidr() string {
 		return x.ParentCidr
 	}
 	return ""
+}
+
+func (x *Prefix) GetNetworkAndBroadcastAllocatable() bool {
+	if x != nil {
+		return x.NetworkAndBroadcastAllocatable
+	}
+	return false
 }
 
 type CreatePrefixResponse struct {
@@ -294,11 +304,14 @@ func (x *ReleaseChildPrefixResponse) GetPrefix() *Prefix {
 }
 
 type CreatePrefixRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Cidr          string                 `protobuf:"bytes,1,opt,name=cidr,proto3" json:"cidr,omitempty"`
-	Namespace     *string                `protobuf:"bytes,2,opt,name=namespace,proto3,oneof" json:"namespace,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Cidr      string                 `protobuf:"bytes,1,opt,name=cidr,proto3" json:"cidr,omitempty"`
+	Namespace *string                `protobuf:"bytes,2,opt,name=namespace,proto3,oneof" json:"namespace,omitempty"`
+	// network_and_broadcast_allocatable creates the prefix with the network
+	// and the (IPv4) broadcast address allocatable, e.g. for routed pools
+	NetworkAndBroadcastAllocatable bool `protobuf:"varint,3,opt,name=network_and_broadcast_allocatable,json=networkAndBroadcastAllocatable,proto3" json:"network_and_broadcast_allocatable,omitempty"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *CreatePrefixRequest) Reset() {
@@ -343,6 +356,13 @@ func (x *CreatePrefixRequest) GetNamespace() string {
 		return *x.Namespace
 	}
 	return ""
+}
+
+func (x *CreatePrefixRequest) GetNetworkAndBroadcastAllocatable() bool {
+	if x != nil {
+		return x.NetworkAndBroadcastAllocatable
+	}
+	return false
 }
 
 type DeletePrefixRequest struct {
@@ -1688,11 +1708,12 @@ var File_api_v1_ipam_proto protoreflect.FileDescriptor
 
 const file_api_v1_ipam_proto_rawDesc = "" +
 	"\n" +
-	"\x11api/v1/ipam.proto\x12\x06api.v1\"=\n" +
+	"\x11api/v1/ipam.proto\x12\x06api.v1\"\x88\x01\n" +
 	"\x06Prefix\x12\x12\n" +
 	"\x04cidr\x18\x01 \x01(\tR\x04cidr\x12\x1f\n" +
 	"\vparent_cidr\x18\x02 \x01(\tR\n" +
-	"parentCidr\">\n" +
+	"parentCidr\x12I\n" +
+	"!network_and_broadcast_allocatable\x18\x03 \x01(\bR\x1enetworkAndBroadcastAllocatable\">\n" +
 	"\x14CreatePrefixResponse\x12&\n" +
 	"\x06prefix\x18\x01 \x01(\v2\x0e.api.v1.PrefixR\x06prefix\">\n" +
 	"\x14DeletePrefixResponse\x12&\n" +
@@ -1702,10 +1723,11 @@ const file_api_v1_ipam_proto_rawDesc = "" +
 	"\x1aAcquireChildPrefixResponse\x12&\n" +
 	"\x06prefix\x18\x01 \x01(\v2\x0e.api.v1.PrefixR\x06prefix\"D\n" +
 	"\x1aReleaseChildPrefixResponse\x12&\n" +
-	"\x06prefix\x18\x01 \x01(\v2\x0e.api.v1.PrefixR\x06prefix\"Z\n" +
+	"\x06prefix\x18\x01 \x01(\v2\x0e.api.v1.PrefixR\x06prefix\"\xa5\x01\n" +
 	"\x13CreatePrefixRequest\x12\x12\n" +
 	"\x04cidr\x18\x01 \x01(\tR\x04cidr\x12!\n" +
-	"\tnamespace\x18\x02 \x01(\tH\x00R\tnamespace\x88\x01\x01B\f\n" +
+	"\tnamespace\x18\x02 \x01(\tH\x00R\tnamespace\x88\x01\x01\x12I\n" +
+	"!network_and_broadcast_allocatable\x18\x03 \x01(\bR\x1enetworkAndBroadcastAllocatableB\f\n" +
 	"\n" +
 	"_namespace\"Z\n" +
 	"\x13DeletePrefixRequest\x12\x12\n" +
