@@ -6,6 +6,7 @@ import (
 
 // IP is a single ipaddress.
 type IP struct {
-	IP           netip.Addr
-	ParentPrefix string
+	IP             netip.Addr
+	ParentPrefix   string
+	AllocationUUID string
 }

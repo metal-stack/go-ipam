@@ -3,6 +3,7 @@ package ipam
 import (
 	"fmt"
 	"testing"
+	"uuid"
 )
 
 func BenchmarkNewPrefix(b *testing.B) {
@@ -97,5 +98,43 @@ func BenchmarkPrefixOverlapping(b *testing.B) {
 		if err != nil {
 			b.Errorf("PrefixOverLapping error:%v", err)
 		}
+	}
+}
+
+func BenchmarkAcquireIPWithAllocationUUID(b *testing.B) {
+	ctx := b.Context()
+	for _, withUUID := range []bool{false, true} {
+		b.Run(fmt.Sprintf("uuid=%t", withUUID), func(b *testing.B) {
+			benchWithBackends(b, func(b *testing.B, ipam *ipamer) {
+				p, err := ipam.NewPrefix(ctx, "10.0.0.0/16")
+				if err != nil {
+					panic(err)
+				}
+				var opts []Option
+				for range 1000 {
+					if withUUID {
+						opts = []Option{WithAllocationUUID(uuid.New().String())}
+					}
+					if _, err := ipam.AcquireIP(ctx, p.Cidr, opts...); err != nil {
+						panic(err)
+					}
+				}
+				for b.Loop() {
+					if withUUID {
+						opts = []Option{WithAllocationUUID(uuid.New().String())}
+					}
+					ip, err := ipam.AcquireIP(ctx, p.Cidr, opts...)
+					if err != nil {
+						panic(err)
+					}
+					if _, err := ipam.ReleaseIP(ctx, ip); err != nil {
+						panic(err)
+					}
+				}
+				if err := ipam.storage.DeleteAllPrefixes(ctx, defaultNamespace); err != nil {
+					b.Fatal(err)
+				}
+			})
+		})
 	}
 }

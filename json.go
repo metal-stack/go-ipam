@@ -7,13 +7,37 @@ import (
 
 type prefixJSON struct {
 	Prefix
-	Namespace              string          `json:"Namespace"`
-	AvailableChildPrefixes map[string]bool `json:"AvailableChildPrefixes"` // available child prefixes of this prefix
+	Namespace string `json:"Namespace"`
+	// ChildPrefixes are the acquired child prefixes of this prefix with their allocation id
+	ChildPrefixes map[string]string `json:"ChildPrefixes"`
+	// AvailableChildPrefixes is the legacy representation of the child prefixes, only read to migrate existing prefixes.
+	// true marks an available, false an acquired child prefix.
+	AvailableChildPrefixes map[string]bool `json:"AvailableChildPrefixes,omitempty"`
 	// TODO remove this in the next release
-	ChildPrefixLength int             `json:"ChildPrefixLength"` // the length of the child prefixes. Legacy to migrate existing prefixes stored in the db to set the IsParent on reads.
-	IsParent          bool            `json:"IsParent"`          // set to true if there are child prefixes
-	IPs               map[string]bool `json:"IPs"`               // The ips contained in this prefix
-	Version           int64           `json:"Version"`           // Version is used for optimistic locking
+	ChildPrefixLength int     `json:"ChildPrefixLength"` // the length of the child prefixes. Legacy to migrate existing prefixes stored in the db to set the IsParent on reads.
+	IsParent          bool    `json:"IsParent"`          // set to true if there are child prefixes
+	IPs               ipsJSON `json:"IPs"`               // The acquired ips of this prefix with their allocation id
+	Version           int64   `json:"Version"`           // Version is used for optimistic locking
+}
+
+// ipsJSON is written as map of ip to allocation id.
+// For migration of existing prefixes it also reads the legacy map of ip to bool,
+// where true ips are converted to an empty allocation id and false ips are dropped.
+type ipsJSON map[string]string
+
+func (m *ipsJSON) UnmarshalJSON(b []byte) error {
+	var ips map[string]string
+	err := json.Unmarshal(b, &ips)
+	if err == nil {
+		*m = ips
+		return nil
+	}
+	var legacy map[string]bool
+	if legacyErr := json.Unmarshal(b, &legacy); legacyErr != nil {
+		return err
+	}
+	*m = migrateLegacyFlags(legacy, true)
+	return nil
 }
 
 func (p prefixJSON) toPrefix() Prefix {
@@ -22,23 +46,35 @@ func (p prefixJSON) toPrefix() Prefix {
 	if p.ChildPrefixLength > 0 {
 		p.IsParent = true
 	}
+	childPrefixes := p.ChildPrefixes
+	if childPrefixes == nil {
+		childPrefixes = migrateLegacyFlags(p.AvailableChildPrefixes, false)
+	}
+	ips := p.IPs
+	if ips == nil {
+		ips = make(map[string]string)
+	}
 	return Prefix{
-		Cidr:                   p.Cidr,
-		ParentCidr:             p.ParentCidr,
-		availableChildPrefixes: p.AvailableChildPrefixes,
-		childPrefixLength:      p.ChildPrefixLength,
-		isParent:               p.IsParent,
-		ips:                    p.IPs,
-		version:                p.Version,
+		Cidr:              p.Cidr,
+		ParentCidr:        p.ParentCidr,
+		AllocationUUID:    p.AllocationUUID,
+		childPrefixes:     childPrefixes,
+		childPrefixLength: p.ChildPrefixLength,
+		isParent:          p.IsParent,
+		ips:               ips,
+		version:           p.Version,
 	}
 }
 
 func (p *Prefix) toPrefixJSON() prefixJSON {
 	return prefixJSON{
-		Cidr:                   p.Cidr,
-		ParentCidr:             p.ParentCidr,
-		AvailableChildPrefixes: p.availableChildPrefixes,
-		IsParent:               p.isParent,
+		Prefix: Prefix{
+			Cidr:           p.Cidr,
+			ParentCidr:     p.ParentCidr,
+			AllocationUUID: p.AllocationUUID,
+		},
+		ChildPrefixes: p.childPrefixes,
+		IsParent:      p.isParent,
 		// TODO remove this in the next release
 		ChildPrefixLength: p.childPrefixLength,
 		IPs:               p.ips,

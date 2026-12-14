@@ -9,9 +9,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go4.org/netipx"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -153,7 +155,7 @@ func TestIpamer_AcquireIP(t *testing.T) {
 			}
 			t.Logf("Prefix:%#v", p)
 			for _, ipString := range test.fields.existingips {
-				p.ips[ipString] = true
+				p.ips[ipString] = ""
 			}
 
 			var updatedPrefix Prefix
@@ -1476,23 +1478,23 @@ func TestGetHostAddressesIPv6(t *testing.T) {
 func TestPrefixDeepCopy(t *testing.T) {
 
 	p1 := &Prefix{
-		Cidr:                   "4.1.1.0/24",
-		ParentCidr:             "4.1.0.0/16",
-		availableChildPrefixes: map[string]bool{},
-		isParent:               true,
-		ips:                    map[string]bool{},
-		version:                2,
+		Cidr:          "4.1.1.0/24",
+		ParentCidr:    "4.1.0.0/16",
+		childPrefixes: map[string]string{},
+		isParent:      true,
+		ips:           map[string]string{},
+		version:       2,
 	}
 
-	p1.availableChildPrefixes["4.1.2.0/24"] = true
-	p1.ips["4.1.1.1"] = true
-	p1.ips["4.1.1.2"] = true
+	p1.childPrefixes["4.1.2.0/24"] = ""
+	p1.ips["4.1.1.1"] = ""
+	p1.ips["4.1.1.2"] = "ZXhhbXBsZS1hbGxvYy1pZA"
 
 	p2 := p1.deepCopy()
 
 	require.Equal(t, p1, p2)
 	require.Equal(t, p1, p2)
-	require.Equal(t, p1.availableChildPrefixes, p2.availableChildPrefixes)
+	require.Equal(t, p1.childPrefixes, p2.childPrefixes)
 	require.Equal(t, p1.ips, p2.ips)
 }
 
@@ -1515,28 +1517,28 @@ func TestGob(t *testing.T) {
 
 func TestPrefix_availablePrefixes(t *testing.T) {
 	tests := []struct {
-		name                   string
-		cidr                   string
-		availableChildPrefixes map[string]bool
-		want                   uint64
+		name          string
+		cidr          string
+		childPrefixes map[string]string
+		want          uint64
 	}{
 		{
-			name:                   "one child prefix",
-			cidr:                   "192.168.0.0/20",
-			availableChildPrefixes: map[string]bool{"192.168.0.0/22": false},
-			want:                   512 + 256,
+			name:          "one child prefix",
+			cidr:          "192.168.0.0/20",
+			childPrefixes: map[string]string{"192.168.0.0/22": ""},
+			want:          512 + 256,
 		},
 		{
-			name:                   "two child prefixes",
-			cidr:                   "192.168.0.0/16",
-			availableChildPrefixes: map[string]bool{"192.168.0.0/22": false, "192.168.0.0/26": false},
-			want:                   8192 + 4096 + 2048 + 1024 + 512 + 256,
+			name:          "two child prefixes",
+			cidr:          "192.168.0.0/16",
+			childPrefixes: map[string]string{"192.168.0.0/22": "", "192.168.0.0/26": ""},
+			want:          8192 + 4096 + 2048 + 1024 + 512 + 256,
 		},
 		{
-			name:                   "four child prefixes",
-			cidr:                   "192.168.0.0/16",
-			availableChildPrefixes: map[string]bool{"192.168.0.0/22": false, "192.168.0.0/26": false, "192.168.128.0/26": false, "192.168.196.0/26": false},
-			want:                   4096 + 3*2048 + 3*1024 + 3*512 + 3*256 + 2*128 + 2*64 + 2*32 + 2*16,
+			name:          "four child prefixes",
+			cidr:          "192.168.0.0/16",
+			childPrefixes: map[string]string{"192.168.0.0/22": "", "192.168.0.0/26": "", "192.168.128.0/26": "", "192.168.196.0/26": ""},
+			want:          4096 + 3*2048 + 3*1024 + 3*512 + 3*256 + 2*128 + 2*64 + 2*32 + 2*16,
 		},
 		{
 			name: "simple ipv6",
@@ -1544,18 +1546,18 @@ func TestPrefix_availablePrefixes(t *testing.T) {
 			want: 64,
 		},
 		{
-			name:                   "one child prefix ipv6",
-			cidr:                   "2001:0db8:85a3::/120",
-			availableChildPrefixes: map[string]bool{"2001:0db8:85a3::/122": false},
-			want:                   32 + 16,
+			name:          "one child prefix ipv6",
+			cidr:          "2001:0db8:85a3::/120",
+			childPrefixes: map[string]string{"2001:0db8:85a3::/122": ""},
+			want:          32 + 16,
 		},
 	}
 	for _, tt := range tests {
 		test := tt
 		t.Run(tt.name, func(t *testing.T) {
 			p := &Prefix{
-				Cidr:                   test.cidr,
-				availableChildPrefixes: test.availableChildPrefixes,
+				Cidr:          test.cidr,
+				childPrefixes: test.childPrefixes,
 			}
 			got, avpfxs := p.availablePrefixes()
 			for _, pfx := range avpfxs {
@@ -1884,9 +1886,9 @@ func TestAvailablePrefixes(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			prefix := &Prefix{
-				Cidr:                   tc.cidr,
-				isParent:               false,
-				availableChildPrefixes: make(map[string]bool),
+				Cidr:          tc.cidr,
+				isParent:      false,
+				childPrefixes: make(map[string]string),
 			}
 
 			totalAvailable, availablePrefixes := prefix.availablePrefixes()
@@ -1951,4 +1953,252 @@ func TestChildPrefixParallel(t *testing.T) {
 		err = g2.Wait()
 		require.NoError(t, err)
 	})
+}
+
+const (
+	uuidA     = "a0000000-0000-4000-8000-000000000001"
+	uuidP     = "a0000000-0000-4000-8000-000000000002"
+	uuidC     = "a0000000-0000-4000-8000-000000000003"
+	uuidOther = "a0000000-0000-4000-8000-000000000004"
+	uuidIP    = "a0000000-0000-4000-8000-000000000005"
+	uuidChild = "a0000000-0000-4000-8000-000000000006"
+)
+
+func TestAllocationUUID_Validation(t *testing.T) {
+	ctx := t.Context()
+	ipam := New(ctx)
+	_, err := ipam.NewPrefix(ctx, "10.0.0.0/24")
+	require.NoError(t, err)
+
+	_, err = ipam.AcquireIP(ctx, "10.0.0.0/24", WithAllocationUUID("not-a-uuid"))
+	require.ErrorContains(t, err, "invalid allocation uuid")
+	_, err = ipam.NewPrefix(ctx, "10.1.0.0/24", WithAllocationUUID("not-a-uuid"))
+	require.ErrorContains(t, err, "invalid allocation uuid")
+
+	ip, err := ipam.AcquireIP(ctx, "10.0.0.0/24", WithAllocationUUID(uuidA))
+	require.NoError(t, err)
+	again, err := ipam.AcquireIP(ctx, "10.0.0.0/24", WithAllocationUUID("{"+strings.ToUpper(uuidA)+"}"))
+	require.NoError(t, err)
+	assert.Equal(t, ip, again)
+}
+
+func TestAllocationUUID_IP(t *testing.T) {
+	testWithBackends(t, func(t *testing.T, ipam *ipamer) {
+		ctx := t.Context()
+		_, err := ipam.NewPrefix(ctx, "10.0.0.0/24")
+		require.NoError(t, err)
+
+		ip, err := ipam.AcquireIP(ctx, "10.0.0.0/24", WithAllocationUUID(uuidA))
+		require.NoError(t, err)
+		assert.Equal(t, uuidA, ip.AllocationUUID)
+
+		again, err := ipam.AcquireIP(ctx, "10.0.0.0/24", WithAllocationUUID(uuidA))
+		require.NoError(t, err)
+		assert.Equal(t, ip, again)
+
+		again, err = ipam.AcquireSpecificIP(ctx, "10.0.0.0/24", ip.IP.String(), WithAllocationUUID(uuidA))
+		require.NoError(t, err)
+		assert.Equal(t, ip, again)
+
+		_, err = ipam.AcquireSpecificIP(ctx, "10.0.0.0/24", ip.IP.Next().String(), WithAllocationUUID(uuidA))
+		require.ErrorIs(t, err, ErrAllocationUUIDMismatch)
+
+		plain, err := ipam.AcquireIP(ctx, "10.0.0.0/24")
+		require.NoError(t, err)
+		ips, err := ipam.ListIPs(ctx, "10.0.0.0/24")
+		require.NoError(t, err)
+		uuids := map[string]string{}
+		for _, i := range ips {
+			uuids[i.IP.String()] = i.AllocationUUID
+		}
+		assert.Equal(t, map[string]string{ip.IP.String(): uuidA, plain.IP.String(): ""}, uuids)
+
+		_, err = ipam.ReleaseIP(ctx, ip)
+		require.NoError(t, err)
+		next, err := ipam.AcquireSpecificIP(ctx, "10.0.0.0/24", plain.IP.Next().String(), WithAllocationUUID(uuidA))
+		require.NoError(t, err)
+		assert.Equal(t, plain.IP.Next(), next.IP)
+	})
+}
+
+func TestAllocationUUID_Prefix(t *testing.T) {
+	testWithBackends(t, func(t *testing.T, ipam *ipamer) {
+		ctx := t.Context()
+		parent, err := ipam.NewPrefix(ctx, "10.0.0.0/16", WithAllocationUUID(uuidP))
+		require.NoError(t, err)
+		assert.Equal(t, uuidP, parent.AllocationUUID)
+
+		again, err := ipam.NewPrefix(ctx, "10.0.0.0/16", WithAllocationUUID(uuidP))
+		require.NoError(t, err)
+		assert.Equal(t, parent.Cidr, again.Cidr)
+		_, err = ipam.NewPrefix(ctx, "10.0.0.0/16", WithAllocationUUID(uuidOther))
+		require.Error(t, err)
+
+		child, err := ipam.AcquireChildPrefix(ctx, "10.0.0.0/16", 24, WithAllocationUUID(uuidC))
+		require.NoError(t, err)
+		assert.Equal(t, uuidC, child.AllocationUUID)
+
+		again, err = ipam.AcquireChildPrefix(ctx, "10.0.0.0/16", 24, WithAllocationUUID(uuidC))
+		require.NoError(t, err)
+		assert.Equal(t, child.Cidr, again.Cidr)
+		assert.Equal(t, uuidC, again.AllocationUUID)
+		again, err = ipam.AcquireSpecificChildPrefix(ctx, "10.0.0.0/16", child.Cidr, WithAllocationUUID(uuidC))
+		require.NoError(t, err)
+		assert.Equal(t, child.Cidr, again.Cidr)
+
+		otherChild := netip.PrefixFrom(netipx.PrefixLastIP(netip.MustParsePrefix(child.Cidr)).Next(), 24).String()
+
+		_, err = ipam.AcquireChildPrefix(ctx, "10.0.0.0/16", 25, WithAllocationUUID(uuidC))
+		require.ErrorIs(t, err, ErrAllocationUUIDMismatch)
+		_, err = ipam.AcquireSpecificChildPrefix(ctx, "10.0.0.0/16", otherChild, WithAllocationUUID(uuidC))
+		require.ErrorIs(t, err, ErrAllocationUUIDMismatch)
+
+		require.NoError(t, ipam.ReleaseChildPrefix(ctx, child))
+		fresh, err := ipam.AcquireSpecificChildPrefix(ctx, "10.0.0.0/16", otherChild, WithAllocationUUID(uuidC))
+		require.NoError(t, err)
+		assert.Equal(t, otherChild, fresh.Cidr)
+	})
+}
+
+func TestAllocationUUID_Concurrent(t *testing.T) {
+	testWithBackends(t, func(t *testing.T, ipam *ipamer) {
+		ctx := t.Context()
+		_, err := ipam.NewPrefix(ctx, "10.0.0.0/24")
+		require.NoError(t, err)
+		_, err = ipam.NewPrefix(ctx, "10.1.0.0/16")
+		require.NoError(t, err)
+
+		var (
+			g        errgroup.Group
+			mu       sync.Mutex
+			ips      = map[string]bool{}
+			children = map[string]bool{}
+		)
+		for range 10 {
+			g.Go(func() error {
+				ip, err := ipam.AcquireIP(ctx, "10.0.0.0/24", WithAllocationUUID(uuidIP))
+				if err != nil {
+					return err
+				}
+				child, err := ipam.AcquireChildPrefix(ctx, "10.1.0.0/16", 24, WithAllocationUUID(uuidChild))
+				if err != nil {
+					return err
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				ips[ip.IP.String()] = true
+				children[child.Cidr] = true
+				return nil
+			})
+		}
+		require.NoError(t, g.Wait())
+		assert.Len(t, ips, 1)
+		assert.Len(t, children, 1)
+
+		listed, err := ipam.ListIPs(ctx, "10.0.0.0/24")
+		require.NoError(t, err)
+		assert.Len(t, listed, 1)
+		parent, err := ipam.PrefixFrom(ctx, "10.1.0.0/16")
+		require.NoError(t, err)
+		assert.Equal(t, uint64(1), parent.acquiredPrefixes())
+	})
+}
+
+func TestAllocationUUID_GobAndJSON(t *testing.T) {
+	p := Prefix{
+		Cidr:           "10.0.0.0/24",
+		AllocationUUID: uuidP,
+		childPrefixes:  map[string]string{"10.0.0.0/28": allocationIDFromUUID(uuid.MustParse(uuidC)), "10.0.0.16/28": ""},
+		ips:            map[string]string{"10.0.0.1": allocationIDFromUUID(uuid.MustParse(uuidA)), "10.0.0.2": ""},
+	}
+
+	b, err := p.GobEncode()
+	require.NoError(t, err)
+	var fromGob Prefix
+	require.NoError(t, fromGob.GobDecode(b))
+	assert.Equal(t, p, fromGob)
+
+	js, err := p.toJSON()
+	require.NoError(t, err)
+	fromJS, err := fromJSON(js)
+	require.NoError(t, err)
+	assert.Equal(t, p, fromJS)
+}
+
+func TestAllocationUUID_Release(t *testing.T) {
+	testWithBackends(t, func(t *testing.T, ipam *ipamer) {
+		ctx := t.Context()
+		_, err := ipam.NewPrefix(ctx, "10.0.0.0/24")
+		require.NoError(t, err)
+
+		ip, err := ipam.AcquireIP(ctx, "10.0.0.0/24", WithAllocationUUID(uuidA))
+		require.NoError(t, err)
+
+		_, err = ipam.ReleaseIP(ctx, ip, WithAllocationUUID(uuidOther))
+		require.ErrorIs(t, err, ErrAllocationUUIDMismatch)
+		_, err = ipam.ReleaseIP(ctx, ip, WithAllocationUUID(uuidA))
+		require.NoError(t, err)
+		_, err = ipam.ReleaseIP(ctx, ip, WithAllocationUUID(uuidA))
+		require.ErrorIs(t, err, ErrNotFound)
+
+		reused, err := ipam.AcquireSpecificIP(ctx, "10.0.0.0/24", ip.IP.String(), WithAllocationUUID(uuidOther))
+		require.NoError(t, err)
+		err = ipam.ReleaseIPFromPrefix(ctx, "10.0.0.0/24", reused.IP.String(), WithAllocationUUID(uuidA))
+		require.ErrorIs(t, err, ErrAllocationUUIDMismatch)
+		assert.NotContains(t, err.Error(), uuidOther)
+
+		// allocated without uuid, e.g. before allocation uuids existed
+		plain, err := ipam.AcquireIP(ctx, "10.0.0.0/24")
+		require.NoError(t, err)
+		_, err = ipam.ReleaseIP(ctx, plain, WithAllocationUUID(uuidA))
+		require.NoError(t, err)
+	})
+}
+
+func TestAllocationUUID_ReleasePrefix(t *testing.T) {
+	testWithBackends(t, func(t *testing.T, ipam *ipamer) {
+		ctx := t.Context()
+		_, err := ipam.NewPrefix(ctx, "10.0.0.0/16", WithAllocationUUID(uuidP))
+		require.NoError(t, err)
+		child, err := ipam.AcquireChildPrefix(ctx, "10.0.0.0/16", 24, WithAllocationUUID(uuidC))
+		require.NoError(t, err)
+
+		require.ErrorIs(t, ipam.ReleaseChildPrefix(ctx, child, WithAllocationUUID(uuidOther)), ErrAllocationUUIDMismatch)
+		require.NoError(t, ipam.ReleaseChildPrefix(ctx, child, WithAllocationUUID(uuidC)))
+		require.ErrorIs(t, ipam.ReleaseChildPrefix(ctx, child, WithAllocationUUID(uuidC)), ErrNotFound)
+
+		reused, err := ipam.AcquireSpecificChildPrefix(ctx, "10.0.0.0/16", child.Cidr, WithAllocationUUID(uuidOther))
+		require.NoError(t, err)
+		err = ipam.ReleaseChildPrefix(ctx, reused, WithAllocationUUID(uuidC))
+		require.ErrorIs(t, err, ErrAllocationUUIDMismatch)
+		assert.NotContains(t, err.Error(), uuidOther)
+		require.NoError(t, ipam.ReleaseChildPrefix(ctx, reused, WithAllocationUUID(uuidOther)))
+
+		plain, err := ipam.AcquireChildPrefix(ctx, "10.0.0.0/16", 24)
+		require.NoError(t, err)
+		require.NoError(t, ipam.ReleaseChildPrefix(ctx, plain, WithAllocationUUID(uuidC)))
+
+		_, err = ipam.NewPrefix(ctx, "192.168.0.0/24")
+		require.NoError(t, err)
+		_, err = ipam.DeletePrefix(ctx, "192.168.0.0/24", WithAllocationUUID(uuidP))
+		require.NoError(t, err)
+
+		_, err = ipam.DeletePrefix(ctx, "10.0.0.0/16", WithAllocationUUID(uuidOther))
+		require.ErrorIs(t, err, ErrAllocationUUIDMismatch)
+		_, err = ipam.DeletePrefix(ctx, "10.0.0.0/16", WithAllocationUUID(uuidP))
+		require.NoError(t, err)
+		_, err = ipam.DeletePrefix(ctx, "10.0.0.0/16", WithAllocationUUID(uuidP))
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+}
+
+func TestAllocationID(t *testing.T) {
+	u := uuid.MustParse(uuidA)
+	id := allocationIDFromUUID(u)
+	assert.Len(t, id, 22)
+	assert.Equal(t, uuidA, allocationUUIDFromID(id))
+
+	assert.Empty(t, allocationUUIDFromID(""))
+	assert.Empty(t, allocationUUIDFromID("not-an-allocation-id"))
+	assert.Empty(t, allocationUUIDFromID(strings.Repeat("A", 100)))
 }
